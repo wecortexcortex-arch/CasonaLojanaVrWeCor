@@ -9,7 +9,13 @@ import { CartDrawer } from './components/CartDrawer';
 import { FeedbackSection } from './components/FeedbackSection';
 import { AdminOwnerPanel } from './components/AdminOwnerPanel';
 import { AmbienteGalleryModal } from './components/AmbienteGalleryModal';
-import type { DeliveryMode, Dish, OrderItem, TenantState } from './types/restaurant';
+import type {
+  DeliveryMode,
+  Dish,
+  OrderItem,
+  SystemHealthReport,
+  TenantState,
+} from './types/restaurant';
 
 function isOwnerRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -20,6 +26,7 @@ function isOwnerRoute(): boolean {
 export function App() {
   const [ownerMode, setOwnerMode] = useState<boolean>(() => isOwnerRoute());
   const [tenant, setTenant] = useState<TenantState | null>(null);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthReport | null>(null);
   const [physicalMenuSources, setPhysicalMenuSources] = useState<
     { file: string; label: string }[]
   >([]);
@@ -44,6 +51,8 @@ export function App() {
 
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [liveToast, setLiveToast] = useState<string | null>(null);
+  const ownerModeRef = React.useRef(ownerMode);
+  ownerModeRef.current = ownerMode;
 
   const showToast = useCallback((msg: string) => {
     setLiveToast(msg);
@@ -53,11 +62,17 @@ export function App() {
   }, []);
 
   const fetchInitialTenant = useCallback(async () => {
-    const res = await fetch('/api/tenant/casona-lojana-001-uuid');
-    const data = await res.json();
-    setTenant(data.tenant);
-    if (data.physicalMenuSources) {
-      setPhysicalMenuSources(data.physicalMenuSources);
+    try {
+      const res = await fetch('/api/tenant/casona-lojana-001-uuid', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.tenant) setTenant(data.tenant);
+      if (data.systemHealth) setSystemHealth(data.systemHealth);
+      if (data.physicalMenuSources) {
+        setPhysicalMenuSources(data.physicalMenuSources);
+      }
+    } catch {
+      // Network check handled by offline monitors
     }
   }, []);
 
@@ -71,30 +86,59 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePop);
   }, []);
 
-  // Real-time WebSocket synchronization
+  // Persistent real-time WebSocket synchronization with auto-reconnect
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    let closedByCleanup = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.tenant) setTenant(msg.tenant);
-        if (msg.type === 'TENANT_UPDATED' && msg.reason && !ownerMode) {
-          showToast('Carta actualizada');
+    const connect = () => {
+      if (closedByCleanup) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.tenant) setTenant(msg.tenant);
+          if (msg.systemHealth) setSystemHealth(msg.systemHealth);
+          if (msg.type === 'TENANT_UPDATED' && msg.reason && !ownerModeRef.current) {
+            showToast('Carta actualizada');
+          }
+        } catch {
+          // Ignore malformed frames
         }
-      } catch {
-        // Ignore malformed frames
-      }
+      };
+
+      ws.onclose = () => {
+        if (!closedByCleanup) {
+          reconnectTimer = setTimeout(connect, 2000);
+        }
+      };
     };
 
-    return () => ws.close();
-  }, [ownerMode, showToast]);
+    connect();
+
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [showToast]);
+
+  // Immediate refresh + 3-second polling backup when in Owner App so orders never miss the queue
+  useEffect(() => {
+    if (!ownerMode) return;
+    fetchInitialTenant();
+    const timer = setInterval(fetchInitialTenant, 3000);
+    return () => clearInterval(timer);
+  }, [ownerMode, fetchInitialTenant]);
 
   function navigateTo(owner: boolean) {
     const nextPath = owner ? '/dueno' : '/';
     window.history.pushState({}, '', nextPath);
     setOwnerMode(owner);
+    fetchInitialTenant();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -140,8 +184,10 @@ export function App() {
     return (
       <AdminOwnerPanel
         tenant={tenant}
+        systemHealth={systemHealth}
         physicalMenuSources={physicalMenuSources}
         onSync={handleSync}
+        onSystemHealthUpdate={setSystemHealth}
         onOpenCustomerApp={() => navigateTo(false)}
       />
     );
@@ -163,9 +209,26 @@ export function App() {
 
   return (
     <div className="min-h-screen pb-24" style={pageBgStyle}>
+      {/* TEMPORARY DEBUG BAR: remove before public launch */}
+      <div className="border-b border-[#3B2314]/15 bg-[#3B2314] px-4 py-2 text-[#FAF6F0]">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="opacity-85">
+            Vista actual: <strong>App del Cliente (Carta QR y Domicilio)</strong>
+          </span>
+          <button
+            type="button"
+            data-testid="debug-go-owner"
+            onClick={() => navigateTo(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#D49A42] px-3 py-1 font-bold text-[#3B2314] shadow-sm transition hover:brightness-105"
+          >
+            Debug (temporal): Ir a App del Dueño →
+          </button>
+        </div>
+      </div>
+
       {liveToast && (
         <div
-          className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-xl"
+          className="fixed left-1/2 top-12 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-xl"
           style={{ backgroundColor: palette.espresso, color: palette.cream }}
         >
           {liveToast}

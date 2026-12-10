@@ -39,6 +39,11 @@ export const PHYSICAL_MENU_SOURCES = [
 export function cloneIdentity(identity: RestaurantIdentity): RestaurantIdentity {
   return {
     ...identity,
+    businessProfile: {
+      ...identity.businessProfile,
+      values: [...identity.businessProfile.values],
+    },
+    paymentQrConfig: { ...identity.paymentQrConfig },
     adminPhoneWhitelist: [...identity.adminPhoneWhitelist],
     hours: { ...identity.hours },
     palette: { ...identity.palette },
@@ -58,6 +63,32 @@ export const INITIAL_IDENTITY: RestaurantIdentity = {
   address: 'Centro Histórico de Loja · Casona Patrimonial 156-29',
   sinceYear: 2012,
   essence: 'Acogedor, patrimonial y artesanal: café de altura lojano, desayunos de la abuela y cocina tradicional en casona colonial.',
+  businessProfile: {
+    businessType:
+      'Cafetería de especialidad (#rutadelcafé), desayunos artesanales y restaurante de cocina tradicional lojana en casona patrimonial.',
+    mission:
+      'Brindar experiencias gastronómicas cálidas y auténticas en Loja desde 2012, combinando café de altura de especialidad con recetas tradicionales hechas al momento y atención ágil tanto en mesa como a domicilio.',
+    vision:
+      'Ser el referente cultural y gastronómico de la Ruta del Café y la cocina tradicional en el sur del Ecuador, preservando nuestras raíces con servicio moderno y calidez humana.',
+    values: [
+      'Hospitalidad lojana y trato cercano',
+      'Café de altura e ingredientes frescos de productores locales',
+      'Transparencia total en precios, porciones y alérgenos',
+      'Rapidez sin perder la preparación artesanal',
+    ],
+    servicePromise:
+      'Atención inmediata en mesa o a domicilio en Loja verificando disponibilidad real antes de confirmar cada pedido.',
+  },
+  paymentQrConfig: {
+    enabled: true,
+    bankName: 'Banco de Loja · DeUna',
+    accountType: 'Cuenta de Ahorros',
+    accountNumber: '2901485732',
+    accountHolder: 'CASONA LOJANA CAFE RESTAURANTE SAS',
+    identification: 'RUC 1191745821001',
+    qrPayload: 'DEUNA://PAY?merchant=CASONA_LOJANA&bank=BANCO_DE_LOJA&acc=2901485732&ruc=1191745821001&city=LOJA',
+    instructions: 'Escanea este código QR desde DeUna o tu banca móvil para transferir directo a nuestra cuenta, o paga en efectivo al recibir.',
+  },
   channel: 'WhatsApp Business',
   adminPhoneWhitelist: ['+593990000001'],
   hours: {
@@ -904,6 +935,19 @@ export function createInitialTenantState(): TenantState {
         comment: 'El Repe Lojano y el café de especialidad son espectaculares, el patio es muy acogedor.',
         status: 'REVISADO',
         createdAt: new Date(Date.now() - 3600 * 1000 * 4).toISOString(),
+      },
+    ],
+    aiSuggestions: [
+      {
+        id: 'ai-sug-welcome-tamal',
+        severity: 'SUGERENCIA',
+        title: 'Control de inventario en hora pico',
+        message: 'El Tamal lojano suele agotarse rápido. Si se acabó en cocina, ocúltalo con un toque para evitar pedidos que no puedas entregar.',
+        actionLabel: 'Ocultar Tamal lojano ahora',
+        toolName: 'pausar_o_activar_plato',
+        toolInput: { dishId: 'dish-tamal-lojano', available: false, actor: 'Sugerencia IA' },
+        resolved: false,
+        createdAt: new Date().toISOString(),
       },
     ],
     snapshots: [

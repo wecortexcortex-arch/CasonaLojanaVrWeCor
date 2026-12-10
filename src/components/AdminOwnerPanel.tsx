@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import {
   Send,
@@ -23,44 +23,71 @@ import {
   Home,
   UtensilsCrossed,
   Sparkles,
+  BellRing,
+  Smartphone,
+  DollarSign,
+  CalendarSync,
+  Copy,
+  MessageCircle,
+  X,
+  WifiOff,
+  ShieldAlert,
+  Activity,
 } from 'lucide-react';
 import type {
+  AiSuggestion,
   ChatBubble,
   Dish,
   MenuCategory,
   Order,
+  PaymentQrConfig,
+  SystemHealthReport,
   TenantState,
 } from '../types/restaurant';
 
 interface AdminOwnerPanelProps {
   tenant: TenantState;
+  systemHealth?: SystemHealthReport | null;
   physicalMenuSources: { file: string; label: string }[];
   onSync: (payload: { tenant: TenantState }) => void;
+  onSystemHealthUpdate?: (health: SystemHealthReport) => void;
   onOpenCustomerApp: () => void;
 }
 
-type OwnerTab = 'IA_PEDIDOS' | 'CARTA_CRUD' | 'DISENO' | 'QR_QUEJAS';
+type OwnerTab = 'IA_PEDIDOS' | 'CARTA_CRUD' | 'DISENO' | 'QR_QUEJAS' | 'MOVIL_GUIA';
 
 const OWNER_QUICK_COMMANDS = [
   'Agrega plato Seco de Chivo Lojano $7.50',
+  'Se acabó el tamal lojano por hoy',
   'Cambia el fondo de portada al patio central',
   'Cambia el eslogan a: Tradición y café de altura en Loja',
   'Cambia el color principal a vino',
   'Agrega categoría Bebidas Frías',
-  'Se acabó el tamal lojano por hoy',
+  'Es otro día: cambia todo el menú a Domingo Lojano',
+  'Es otro día: cambia todo el menú a Menú Ejecutivo',
   'Extraer carta desde fotos adjuntas',
   'Deshacer último cambio',
 ];
 
 export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   tenant,
+  systemHealth: externalSystemHealth,
   physicalMenuSources,
   onSync,
+  onSystemHealthUpdate,
   onOpenCustomerApp,
 }) => {
   const [activeTab, setActiveTab] = useState<OwnerTab>('IA_PEDIDOS');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [localHealth, setLocalHealth] = useState<SystemHealthReport | null>(
+    externalSystemHealth || null,
+  );
+  const systemHealth = externalSystemHealth || localHealth;
+  const [ownerChatOnline, setOwnerChatOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [checkingChatHealth, setCheckingChatHealth] = useState(false);
 
   // AI Chat state
   const [chatInput, setChatInput] = useState('');
@@ -104,11 +131,131 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     tenant.identity.siteConfig.pageBackgroundImage || '',
   );
   const [promoDraft, setPromoDraft] = useState({ ...tenant.promo });
+  const [qrPaymentDraft, setQrPaymentDraft] = useState<PaymentQrConfig>({
+    ...tenant.identity.paymentQrConfig,
+  });
 
   const qrCanvasWrapRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    setTexts({ ...tenant.identity.siteConfig });
+    setHours({ ...tenant.identity.hours });
+    setColors({ ...tenant.identity.palette });
+    setBgType(tenant.identity.siteConfig.heroBackground.type);
+    setBgUrl(tenant.identity.siteConfig.heroBackground.url);
+    setPageBgUrl(tenant.identity.siteConfig.pageBackgroundImage || '');
+    setPromoDraft({ ...tenant.promo });
+    setQrPaymentDraft({ ...tenant.identity.paymentQrConfig });
+  }, [tenant]);
+
+  async function refreshDeterministicHealth() {
+    try {
+      const res = await fetch('/api/system/health', { cache: 'no-store' });
+      if (!res.ok) return;
+      const report = (await res.json()) as SystemHealthReport;
+      setLocalHealth(report);
+      onSystemHealthUpdate?.(report);
+    } catch {
+      // Ignore network hiccup
+    }
+  }
+
+  async function triggerDeterministicTokenOutage() {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/system/incidents/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restaurantId: tenant.identity.restaurant_id,
+          serviceId: 'CHAT_COMENSAL',
+          reasonCode: 'MISSING_TOKEN',
+          reasonMessage:
+            'Chat Online de Clientes caído: falta de token o credencial expirada (detectado sin IA).',
+          suggestedAction: 'Renueva el token de servicio o pulsa "Restaurar Chat Clientes".',
+        }),
+      });
+      const report = (await res.json()) as SystemHealthReport;
+      setLocalHealth(report);
+      onSystemHealthUpdate?.(report);
+      notify('Alerta sin IA generada: Chat de Clientes caído por falta de token.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreDeterministicService(serviceId: string) {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/system/incidents/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restaurantId: tenant.identity.restaurant_id,
+          serviceId,
+        }),
+      });
+      const report = (await res.json()) as SystemHealthReport;
+      setLocalHealth(report);
+      onSystemHealthUpdate?.(report);
+      notify('Servicio restaurado y verificado por el monitor automático.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkOwnerChatHealth() {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setOwnerChatOnline(false);
+      return;
+    }
+    setCheckingChatHealth(true);
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch('/api/chat/health', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (!res.ok) {
+        setOwnerChatOnline(false);
+        return;
+      }
+      const data = await res.json();
+      setOwnerChatOnline(Boolean(data.ok && data.brains?.admin === 'ONLINE'));
+    } catch {
+      setOwnerChatOnline(false);
+    } finally {
+      setCheckingChatHealth(false);
+    }
+  }
+
+  useEffect(() => {
+    checkOwnerChatHealth();
+    refreshDeterministicHealth();
+    const interval = setInterval(() => {
+      checkOwnerChatHealth();
+      refreshDeterministicHealth();
+    }, 5000);
+    const onOnline = () => {
+      checkOwnerChatHealth();
+      refreshDeterministicHealth();
+    };
+    const onOffline = () => setOwnerChatOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   const customerUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/` : 'https://casonalojana.app/';
+  const ownerUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/dueno` : 'https://casonalojana.app/dueno';
 
   function notify(msg: string) {
     setToast(msg);
@@ -162,12 +309,17 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
         body: JSON.stringify({
           restaurantId: tenant.identity.restaurant_id,
           role: 'ADMIN',
+          sessionId: `owner-${tenant.identity.restaurant_id}`,
           message: trimmed,
           attachmentUrl: attach,
           attachmentType: attach ? attachmentType : undefined,
         }),
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
+      setOwnerChatOnline(true);
       if (data.tenant) onSync({ tenant: data.tenant });
       setAttachmentUrl('');
       setShowAttachPicker(false);
@@ -177,6 +329,17 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           id: `b-${Date.now()}`,
           sender: 'bot',
           text: data.reply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+    } catch {
+      setOwnerChatOnline(false);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          sender: 'bot',
+          text: 'Chat Offline: no se pudo conectar con el servicio en este momento. Verifica la conexión o toca Reconectar.',
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -206,6 +369,59 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     });
     const data = await res.json();
     if (data.tenant) onSync({ tenant: data.tenant });
+  }
+
+  async function resolveSuggestion(suggestionId: string) {
+    const res = await fetch(`/api/suggestions/${suggestionId}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ restaurantId: tenant.identity.restaurant_id }),
+    });
+    const data = await res.json();
+    if (data.tenant) onSync({ tenant: data.tenant });
+  }
+
+  async function applyAiSuggestion(suggestion: AiSuggestion) {
+    setBusy(true);
+    try {
+      if (suggestion.toolName && suggestion.toolInput) {
+        const res = await fetch('/api/mcp/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            restaurantId: tenant.identity.restaurant_id,
+            role: 'ADMIN',
+            toolName: suggestion.toolName,
+            input: suggestion.toolInput,
+          }),
+        });
+        const execData = await res.json();
+        if (execData.tenant) onSync({ tenant: execData.tenant });
+        notify(execData.message);
+      }
+      await resolveSuggestion(suggestion.id);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function simulateStockAlert(dishName = 'Tamal lojano') {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/suggestions/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restaurantId: tenant.identity.restaurant_id,
+          dishName,
+        }),
+      });
+      const data = await res.json();
+      if (data.tenant) onSync({ tenant: data.tenant });
+      notify('Alerta proactiva generada y lista para enviar por WhatsApp.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   function buildBrandedQrPosterBlob(): Promise<Blob | null> {
@@ -311,6 +527,16 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   const openComplaints = tenant.feedbacks.filter(
     (f) => f.type === 'QUEJA' && f.status === 'NUEVO',
   ).length;
+  const activeSuggestions = (tenant.aiSuggestions || []).filter((s) => !s.resolved);
+  const activeOrdersQueue = [...tenant.orders]
+    .filter((o) => o.status !== 'FINALIZADO')
+    .reverse();
+  const finalizedOrders = tenant.orders.filter((o) => o.status === 'FINALIZADO');
+  const finalizedTotalAmount = finalizedOrders.reduce((acc, o) => acc + o.total, 0);
+  const finalizedTotalUnits = finalizedOrders.reduce(
+    (acc, o) => acc + o.items.reduce((s, item) => s + item.quantity, 0),
+    0,
+  );
 
   const filteredDishes = tenant.dishes.filter((d) =>
     d.name.toLowerCase().includes(dishFilter.trim().toLowerCase()),
@@ -355,13 +581,22 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
         <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
           {(
             [
-              { id: 'IA_PEDIDOS', label: 'Canal IA & Pedidos', icon: Bot },
+              {
+                id: 'IA_PEDIDOS',
+                label: `Canal IA & Cola de Pedidos${activeOrdersQueue.length > 0 ? ` (${activeOrdersQueue.length})` : ''}`,
+                icon: Bot,
+              },
               { id: 'CARTA_CRUD', label: 'Carta y Categorías (CRUD)', icon: Edit3 },
               { id: 'DISENO', label: 'Diseño, Textos y Fondos', icon: Palette },
               {
                 id: 'QR_QUEJAS',
                 label: `QR, Calificaciones y Quejas${openComplaints > 0 ? ` (${openComplaints})` : ''}`,
                 icon: QrCode,
+              },
+              {
+                id: 'MOVIL_GUIA',
+                label: 'Probar en mi Celular',
+                icon: Smartphone,
               },
             ] as const
           ).map((t) => {
@@ -392,21 +627,345 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
       )}
 
       <main className="mx-auto max-w-7xl p-4 sm:p-6 print:p-0">
-        {/* TAB 1: CANAL IA (WHATSAPP / TELEGRAM) + PEDIDOS EN VIVO */}
+        {/* TAB 1: MONITOR SIN IA + ALERTAS PROACTIVAS + CANAL IA + COLA DE PEDIDOS */}
         {activeTab === 'IA_PEDIDOS' && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* Canal IA */}
-            <section className="flex flex-col overflow-hidden rounded-2xl border border-black/10 bg-white shadow-sm lg:col-span-6">
-              <div className="flex items-center justify-between bg-[#1F5E4B] px-4 py-3.5 text-[#FAF6F0]">
+          <div className="space-y-6">
+            {/* Deterministic NON-AI Service Watchdog */}
+            <section
+              data-testid="non-ai-health-monitor"
+              className={`rounded-2xl border bg-white p-4 shadow-sm ${
+                systemHealth?.overallStatus === 'DOWN'
+                  ? 'border-red-500 ring-2 ring-red-500/30'
+                  : 'border-[#1F5E4B]/25'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3">
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-bold">
-                    <Bot className="h-4 w-4 text-[#D49A42]" />
-                    Canal IA · WhatsApp / Telegram del Dueño
-                  </div>
-                  <p className="text-[11px] opacity-85">
-                    Modifica platos, categorías, textos, colores o fondos conversando
+                  <h2 className="flex items-center gap-2 font-display text-xl font-bold text-[#3B2314]">
+                    {systemHealth?.overallStatus === 'DOWN' ? (
+                      <ShieldAlert className="h-5 w-5 text-red-600" />
+                    ) : (
+                      <Activity className="h-5 w-5 text-[#1F5E4B]" />
+                    )}
+                    Monitor de Servicios (Sin IA · Diagnóstico Automático)
+                    <span
+                      data-testid="non-ai-overall-badge"
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        systemHealth?.overallStatus === 'DOWN'
+                          ? 'bg-red-600 text-white'
+                          : systemHealth?.overallStatus === 'DEGRADED'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-[#1F5E4B] text-white'
+                      }`}
+                    >
+                      {systemHealth?.overallStatus === 'DOWN'
+                        ? 'SERVICIO CAÍDO'
+                        : systemHealth?.overallStatus === 'DEGRADED'
+                          ? 'ADVERTENCIA'
+                          : 'TODOS OPERATIVOS'}
+                    </span>
+                  </h2>
+                  <p className="text-xs opacity-75">
+                    Supervisa sin depender de IA si el chat de clientes, tokens, WebSocket, QR de pagos o catálogo presentan fallas y notifica la causa exacta.
                   </p>
                 </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid="simulate-token-outage-btn"
+                    disabled={busy}
+                    onClick={triggerDeterministicTokenOutage}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    Simular caída: Falta de token
+                  </button>
+                  {systemHealth?.services.some(
+                    (s) => s.serviceId === 'CHAT_COMENSAL' && s.status !== 'ONLINE',
+                  ) && (
+                    <button
+                      type="button"
+                      data-testid="restore-chat-service-btn"
+                      disabled={busy}
+                      onClick={() => restoreDeterministicService('CHAT_COMENSAL')}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#174839]"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Restaurar Chat Clientes
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {systemHealth && (
+                <>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                    {systemHealth.services.map((svc) => (
+                      <div
+                        key={svc.serviceId}
+                        data-testid={`svc-card-${svc.serviceId}`}
+                        className={`rounded-xl border p-2.5 text-[11px] ${
+                          svc.status === 'DOWN'
+                            ? 'border-red-400 bg-red-50 text-red-900'
+                            : svc.status === 'DEGRADED'
+                              ? 'border-amber-400 bg-amber-50 text-amber-900'
+                              : 'border-black/10 bg-[#FAF6F0]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 font-bold">
+                          <span className="truncate">{svc.label}</span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${
+                              svc.status === 'DOWN'
+                                ? 'bg-red-600'
+                                : svc.status === 'DEGRADED'
+                                  ? 'bg-amber-600'
+                                  : 'bg-[#1F5E4B]'
+                            }`}
+                          >
+                            {svc.status === 'DOWN' ? 'CAÍDO' : svc.status}
+                          </span>
+                        </div>
+                        <div className="mt-1 opacity-85">{svc.reasonMessage}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {systemHealth.incidents.filter((i) => !i.resolved).length > 0 && (
+                    <div
+                      data-testid="non-ai-active-incidents"
+                      className="mt-3 space-y-2"
+                    >
+                      {systemHealth.incidents
+                        .filter((i) => !i.resolved)
+                        .map((inc) => (
+                          <div
+                            key={inc.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-900"
+                          >
+                            <div>
+                              <div className="font-bold">
+                                [{inc.reasonCode}] {inc.serviceLabel}
+                              </div>
+                              <div>{inc.reasonMessage}</div>
+                              <div className="mt-0.5 text-[11px] opacity-80">
+                                Acción sugerida: {inc.suggestedAction}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => restoreDeterministicService(inc.serviceId)}
+                                className="rounded-lg bg-[#1F5E4B] px-2.5 py-1.5 font-bold text-white"
+                              >
+                                Restaurar
+                              </button>
+                              <a
+                                href={`https://wa.me/?text=${encodeURIComponent(
+                                  `ALERTA TÉCNICA CASONA LOJAN@ [${inc.reasonCode}]: ${inc.reasonMessage}`,
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 py-1.5 font-semibold text-red-800"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                Notificar WhatsApp
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            {/* Proactive AI Alerts & WhatsApp Communication */}
+            <section className="rounded-2xl border border-[#B85A3A]/30 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-display text-xl font-bold text-[#3B2314]">
+                    <BellRing className="h-5 w-5 text-[#B85A3A]" />
+                    Comunicación Proactiva de la IA ({activeSuggestions.length} alertas activas)
+                  </h2>
+                  <p className="text-xs opacity-75">
+                    La IA monitorea pedidos y reseñas en tiempo real para avisarte aquí y por WhatsApp cuando un plato pueda agotarse.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => simulateStockAlert('Tamal lojano')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B85A3A] px-3 py-1.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Simular alerta: se acabó Tamal lojano
+                </button>
+              </div>
+
+              {activeSuggestions.length === 0 ? (
+                <p className="py-3 text-xs opacity-65">
+                  Todo en orden. Cuando un plato registre alta salida o llegue una queja, verás aquí la sugerencia inmediata y el botón para notificar por WhatsApp.
+                </p>
+              ) : (
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  {activeSuggestions.map((sug) => {
+                    const waText = `Aviso Casona Lojan@ (${sug.title}): ${sug.message}`;
+                    const waLink = `https://wa.me/?text=${encodeURIComponent(waText)}`;
+                    return (
+                      <div
+                        key={sug.id}
+                        data-testid={`ai-alert-${sug.id}`}
+                        className={`flex flex-col justify-between rounded-xl border p-3.5 text-xs ${
+                          sug.severity === 'URGENTE'
+                            ? 'border-[#B85A3A]/45 bg-[#B85A3A]/8'
+                            : 'border-[#D49A42]/50 bg-[#FAF6F0]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold text-white ${
+                                sug.severity === 'URGENTE' ? 'bg-[#B85A3A]' : 'bg-[#D49A42] text-[#3B2314]'
+                              }`}
+                            >
+                              {sug.severity === 'URGENTE' ? 'ALERTA URGENTE IA' : 'SUGERENCIA IA'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => resolveSuggestion(sug.id)}
+                              title="Descartar alerta"
+                              className="rounded p-1 opacity-60 hover:bg-black/5 hover:opacity-100"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div className="mt-1.5 font-bold">{sug.title}</div>
+                          <p className="mt-1 opacity-85">{sug.message}</p>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {sug.toolName && sug.actionLabel && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => applyAiSuggestion(sug)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#1F5E4B] px-3 py-1.5 font-bold text-white hover:bg-[#174839]"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {sug.actionLabel}
+                            </button>
+                          )}
+                          <a
+                            href={waLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#1F5E4B]/30 bg-white px-3 py-1.5 font-semibold text-[#1F5E4B] hover:bg-[#1F5E4B]/5"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            Enviar por WhatsApp
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Canal IA */}
+            <section
+              className={`flex flex-col overflow-hidden rounded-2xl border bg-white shadow-sm ${
+                ownerChatOnline ? 'border-black/10' : 'border-red-500 ring-2 ring-red-500/35'
+              }`}
+            >
+              <div
+                data-testid="owner-chat-header"
+                className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 text-[#FAF6F0] ${
+                  ownerChatOnline ? 'bg-[#1F5E4B]' : 'bg-red-700'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold">
+                    {ownerChatOnline ? (
+                      <Bot className="h-4 w-4 text-[#D49A42]" />
+                    ) : (
+                      <WifiOff className="h-4 w-4 text-white" />
+                    )}
+                    <span>Canal IA · WhatsApp / Telegram del Dueño</span>
+                    <span
+                      data-testid="owner-chat-status-pill"
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        ownerChatOnline
+                          ? 'bg-white/15 text-white'
+                          : 'bg-white text-red-700'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          ownerChatOnline ? 'bg-emerald-300' : 'bg-red-600'
+                        }`}
+                      />
+                      {ownerChatOnline ? 'En línea' : 'Offline'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-85">
+                    {ownerChatOnline
+                      ? 'Modifica platos, categorías, textos, colores, fondos o renueva todo el menú para otro día'
+                      : 'Servicio de chat desconectado — revisa tu red o vuelve a conectar'}
+                  </p>
+                </div>
+
+                {!ownerChatOnline ? (
+                  <button
+                    type="button"
+                    onClick={checkOwnerChatHealth}
+                    disabled={checkingChatHealth}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"
+                  >
+                    <RotateCcw className={`h-3.5 w-3.5 ${checkingChatHealth ? 'animate-spin' : ''}`} />
+                    Reconectar chat
+                  </button>
+                ) : (
+                  /* Quick "Otro día" Full Menu Replacement Task */
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D49A42]">
+                      <CalendarSync className="h-3.5 w-3.5" />
+                      ¿Otro día?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        sendAdminChat('Es otro día, cambia todo el menú a Domingo Lojano')
+                      }
+                      className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold hover:bg-white/25"
+                    >
+                      Menú Domingo Lojano
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        sendAdminChat('Es otro día, cambia todo el menú a Menú Ejecutivo')
+                      }
+                      className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold hover:bg-white/25"
+                    >
+                      Menú Ejecutivo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        sendAdminChat('Es otro día, cambia todo el menú a Tarde de Café')
+                      }
+                      className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold hover:bg-white/25"
+                    >
+                      Tarde de Café
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="h-80 space-y-2.5 overflow-y-auto bg-[#FAF6F0] p-4">
@@ -531,13 +1090,15 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                 </button>
                 <input
                   type="text"
+                  data-testid="owner-chat-input"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Ej. Agrega plato Humita Especial $2.50 / Cambia el color..."
+                  placeholder="Ej. Es otro día, cambia todo el menú / Agrega plato Humita Especial $2.50"
                   className="flex-1 rounded-xl border border-black/15 px-3 py-2 text-xs focus:outline-none"
                 />
                 <button
                   type="submit"
+                  data-testid="owner-chat-send"
                   disabled={busy}
                   className="rounded-xl bg-[#3B2314] p-2.5 text-[#FAF6F0] disabled:opacity-50"
                 >
@@ -546,80 +1107,177 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
               </form>
             </section>
 
-            {/* Live Orders Queue */}
-            <section className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm lg:col-span-6">
-              <div className="flex items-center justify-between border-b border-black/10 pb-3">
-                <h2 className="flex items-center gap-2 font-display text-2xl font-bold">
-                  <ClipboardList className="h-5 w-5 text-[#B85A3A]" />
-                  Pedidos Recibidos ({tenant.orders.length})
-                </h2>
+            {/* LIVE ORDER QUEUE BELOW THE CHAT */}
+            <section
+              data-testid="owner-orders-queue-section"
+              className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-display text-2xl font-bold">
+                    <ClipboardList className="h-5 w-5 text-[#B85A3A]" />
+                    Cola de Pedidos en Vivo ({activeOrdersQueue.length} en espera)
+                  </h2>
+                  <p className="text-xs opacity-70">
+                    Pedidos entrantes de domicilio y mesas en orden de llegada. Presiona &quot;Finalizado&quot; cuando salga de la cola.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#1F5E4B]/10 px-3.5 py-2 text-right">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#1F5E4B]">
+                    Total Vendido (Salidos de Cola)
+                  </div>
+                  <div
+                    data-testid="finalized-sales-total"
+                    className="font-display text-2xl font-bold text-[#1F5E4B]"
+                  >
+                    ${finalizedTotalAmount.toFixed(2)}
+                  </div>
+                </div>
               </div>
 
-              {tenant.orders.length === 0 ? (
-                <p className="py-10 text-center text-xs opacity-65">
-                  Aún no llegan pedidos. Cuando un cliente pida a domicilio o desde una mesa aparecerá aquí al instante.
+              {activeOrdersQueue.length === 0 ? (
+                <p className="py-8 text-center text-xs opacity-65">
+                  La cola está vacía en este momento. Cuando un cliente realice un pedido a domicilio o en el local aparecerá aquí automáticamente.
                 </p>
               ) : (
-                <div className="mt-4 max-h-[500px] space-y-3 overflow-y-auto">
-                  {tenant.orders.map((order) => (
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  {activeOrdersQueue.map((order, idx) => (
                     <div
                       key={order.id}
-                      className="rounded-xl border border-black/10 bg-[#FAF6F0] p-3.5"
+                      data-testid={`queued-order-${order.id}`}
+                      className="flex flex-col justify-between rounded-xl border border-black/10 bg-[#FAF6F0] p-4"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold">{order.id}</span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                              order.deliveryMode === 'DOMICILIO'
-                                ? 'bg-[#B85A3A]'
-                                : 'bg-[#1F5E4B]'
-                            }`}
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-[#3B2314] px-2 py-0.5 text-[11px] font-bold text-[#FAF6F0]">
+                              Cola #{idx + 1}
+                            </span>
+                            <span className="text-sm font-bold">{order.id}</span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                                order.deliveryMode === 'DOMICILIO'
+                                  ? 'bg-[#B85A3A]'
+                                  : 'bg-[#1F5E4B]'
+                              }`}
+                            >
+                              {order.deliveryMode === 'DOMICILIO' ? (
+                                <>
+                                  <Home className="h-3 w-3" /> A DOMICILIO
+                                </>
+                              ) : (
+                                <>
+                                  <UtensilsCrossed className="h-3 w-3" /> {order.tableNumber}
+                                </>
+                              )}
+                            </span>
+                          </div>
+
+                          <select
+                            value={order.status}
+                            onChange={(e) =>
+                              updateOrderStatus(order.id, e.target.value as Order['status'])
+                            }
+                            className="rounded-lg border border-black/15 bg-white px-2 py-1 text-[11px] font-semibold"
                           >
-                            {order.deliveryMode === 'DOMICILIO' ? (
-                              <>
-                                <Home className="h-3 w-3" /> A DOMICILIO
-                              </>
-                            ) : (
-                              <>
-                                <UtensilsCrossed className="h-3 w-3" /> {order.tableNumber}
-                              </>
-                            )}
-                          </span>
+                            <option value="RECIBIDO">RECIBIDO</option>
+                            <option value="EN_PREPARACION">EN PREPARACIÓN</option>
+                            <option value="LISTO">LISTO</option>
+                            <option value="FINALIZADO">FINALIZADO</option>
+                          </select>
                         </div>
 
-                        <select
-                          value={order.status}
-                          onChange={(e) =>
-                            updateOrderStatus(order.id, e.target.value as Order['status'])
-                          }
-                          className="rounded-lg border border-black/15 bg-white px-2.5 py-1 text-xs font-semibold"
+                        <div className="mt-2 text-xs">
+                          <strong>Cliente:</strong> {order.customerName}
+                          {order.customerPhone ? ` · Tel: ${order.customerPhone}` : ''}
+                        </div>
+                        {order.deliveryMode === 'DOMICILIO' && order.deliveryAddress && (
+                          <div className="mt-0.5 text-xs text-[#B85A3A]">
+                            <strong>Dirección:</strong> {order.deliveryAddress}
+                            {order.deliveryReference ? ` (${order.deliveryReference})` : ''}
+                          </div>
+                        )}
+                        <ul className="mt-2 space-y-0.5 text-xs">
+                          {order.items.map((i, itemIdx) => (
+                            <li key={itemIdx} className="flex justify-between">
+                              <span>
+                                {i.quantity}× {i.name}
+                              </span>
+                              <span className="font-semibold">
+                                ${(i.price * i.quantity).toFixed(2)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2.5">
+                        <div className="text-sm font-bold">
+                          Total pedido: ${order.total.toFixed(2)}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`finalize-order-${order.id}`}
+                          onClick={() => updateOrderStatus(order.id, 'FINALIZADO')}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#174839]"
                         >
-                          <option value="RECIBIDO">RECIBIDO</option>
-                          <option value="EN_PREPARACION">EN PREPARACIÓN</option>
-                          <option value="LISTO">LISTO</option>
-                          <option value="ENTREGADO">ENTREGADO</option>
-                        </select>
-                      </div>
-
-                      <div className="mt-2 text-xs">
-                        <strong>Cliente:</strong> {order.customerName}
-                        {order.customerPhone ? ` · Tel: ${order.customerPhone}` : ''}
-                      </div>
-                      {order.deliveryMode === 'DOMICILIO' && order.deliveryAddress && (
-                        <div className="mt-0.5 text-xs text-[#B85A3A]">
-                          <strong>Dirección:</strong> {order.deliveryAddress}
-                          {order.deliveryReference ? ` (${order.deliveryReference})` : ''}
-                        </div>
-                      )}
-                      <div className="mt-2 text-xs">
-                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')} —{' '}
-                        <strong>${order.total.toFixed(2)}</strong>
+                          <CheckCircle2 className="h-4 w-4" />
+                          Finalizado
+                        </button>
                       </div>
                     </div>
                   ))}
                 </div>
               )}
+
+              {/* FINALIZED ORDERS & CUMULATIVE PRODUCT SALES SUMMARY */}
+              <div className="mt-6 rounded-xl border border-[#1F5E4B]/25 bg-[#1F5E4B]/5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1F5E4B]">
+                      <DollarSign className="h-4 w-4" />
+                      Resumen de Caja · Pedidos Salidos de la Cola ({finalizedOrders.length})
+                    </h3>
+                    <p className="text-xs opacity-75">
+                      {finalizedTotalUnits} producto{finalizedTotalUnits === 1 ? '' : 's'} entregado
+                      {finalizedTotalUnits === 1 ? '' : 's'} · Suma automática al finalizar cada pedido
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xs font-semibold opacity-75">Suma Total: </span>
+                    <span className="font-display text-2xl font-bold text-[#3B2314]">
+                      ${finalizedTotalAmount.toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+
+                {finalizedOrders.length > 0 && (
+                  <div className="mt-3 divide-y divide-black/10 rounded-lg border border-black/10 bg-white">
+                    {finalizedOrders.map((fo) => (
+                      <div
+                        key={fo.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold">{fo.id}</span> ·{' '}
+                          <span>{fo.customerName}</span>{' '}
+                          <span className="opacity-65">
+                            ({fo.deliveryMode === 'DOMICILIO' ? 'Domicilio' : fo.tableNumber})
+                          </span>
+                          <div className="text-[11px] opacity-75">
+                            {fo.items
+                              .map((i) => `${i.quantity}× ${i.name} ($${(i.price * i.quantity).toFixed(2)})`)
+                              .join(', ')}
+                          </div>
+                        </div>
+                        <div className="font-bold text-[#1F5E4B]">
+                          +${fo.total.toFixed(2)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </section>
           </div>
         )}
@@ -1346,6 +2004,57 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Cuenta QR de Pagos */}
+              <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
+                <h2 className="font-display text-2xl font-bold">
+                  Cuenta QR de Pagos (Propuesta al cerrar pedidos)
+                </h2>
+                <div className="mt-3 space-y-2 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={qrPaymentDraft.bankName}
+                      onChange={(e) =>
+                        setQrPaymentDraft({ ...qrPaymentDraft, bankName: e.target.value })
+                      }
+                      placeholder="Banco / Billetera"
+                      className="rounded-xl border border-black/15 px-3 py-2"
+                    />
+                    <input
+                      type="text"
+                      value={qrPaymentDraft.accountNumber}
+                      onChange={(e) =>
+                        setQrPaymentDraft({
+                          ...qrPaymentDraft,
+                          accountNumber: e.target.value,
+                        })
+                      }
+                      placeholder="Número de cuenta"
+                      className="rounded-xl border border-black/15 px-3 py-2"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={qrPaymentDraft.accountHolder}
+                    onChange={(e) =>
+                      setQrPaymentDraft({
+                        ...qrPaymentDraft,
+                        accountHolder: e.target.value,
+                      })
+                    }
+                    placeholder="Titular de la cuenta"
+                    className="w-full rounded-xl border border-black/15 px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => callAdminTool('actualizar_qr_pago', { ...qrPaymentDraft })}
+                    className="rounded-xl bg-[#1F5E4B] px-4 py-2 font-bold text-white"
+                  >
+                    Guardar cuenta QR
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
         )}
@@ -1519,6 +2228,126 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                   ))
                 )}
               </div>
+            </section>
+          </div>
+        )}
+        {/* TAB 5: GUIA PARA PROBAR LA APP DEL DUEÑO EN TU CELULAR REAL */}
+        {activeTab === 'MOVIL_GUIA' && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <section className="flex flex-col items-center rounded-2xl border border-black/10 bg-white p-6 text-center shadow-sm lg:col-span-5">
+              <span className="rounded-md bg-[#1F5E4B]/15 px-2.5 py-1 text-[11px] font-bold text-[#1F5E4B]">
+                ACCESO DIRECTO PARA TU CELULAR
+              </span>
+              <h2 className="mt-2 font-display text-2xl font-bold">
+                Escanea para abrir la App del Dueño
+              </h2>
+              <p className="mt-1 text-xs opacity-70">
+                Abre la cámara de tu teléfono y escanea este código para gestionar tu restaurante desde el móvil.
+              </p>
+
+              <div className="mt-4 rounded-2xl border-4 border-[#3B2314] bg-[#FAF6F0] p-4">
+                <QRCodeCanvas
+                  value={ownerUrl}
+                  size={200}
+                  fgColor={tenant.identity.palette.espresso}
+                  bgColor={tenant.identity.palette.cream}
+                  level="H"
+                />
+              </div>
+
+              <p className="mt-3 break-all text-[11px] font-mono opacity-70">{ownerUrl}</p>
+
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (navigator.clipboard) {
+                      await navigator.clipboard.writeText(ownerUrl);
+                      notify('Enlace de la App del Dueño copiado.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B2314] px-3.5 py-2 text-xs font-bold text-white"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copiar enlace del Dueño
+                </button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Enlace para gestionar Casona Lojan@ desde mi celular: ${ownerUrl}`,
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-3.5 py-2 text-xs font-bold text-white"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Enviarme por WhatsApp
+                </a>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-black/10 bg-white p-6 shadow-sm lg:col-span-7">
+              <h2 className="flex items-center gap-2 font-display text-2xl font-bold">
+                <Smartphone className="h-6 w-6 text-[#1F5E4B]" />
+                Guía práctica: Cómo probar con tu celular real
+              </h2>
+              <p className="mt-1 text-xs opacity-75">
+                Sigue estos pasos para validar en la vida real que todos los cambios desde tu teléfono se reflejan al instante en la pantalla del cliente.
+              </p>
+
+              <ol className="mt-4 space-y-3 text-xs leading-relaxed">
+                <li className="rounded-xl border border-black/10 bg-[#FAF6F0] p-3.5">
+                  <div className="font-bold text-[#3B2314]">
+                    1. Abre la App del Dueño en tu celular
+                  </div>
+                  <p className="mt-1 opacity-80">
+                    Escanea el QR de la izquierda con la cámara de tu teléfono o pulsa <strong>&quot;Enviarme por WhatsApp&quot;</strong> para abrir directamente <code>/dueno</code>. Deja tu computadora o tablet abierta en la <strong>App del Cliente (<code>/</code>)</strong> para ver los cambios en vivo.
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#B85A3A]">
+                    Tip de conexión: Si ves <code>localhost</code> en el enlace, ábrelo usando la URL pública compartida de la vista previa (HTTPS) o tu dirección IP local en el mismo Wi-Fi para que el celular pueda conectar.
+                  </p>
+                </li>
+
+                <li className="rounded-xl border border-black/10 bg-[#FAF6F0] p-3.5">
+                  <div className="font-bold text-[#3B2314]">
+                    2. Prueba el Chat IA desde el celular y valida en tiempo real
+                  </div>
+                  <p className="mt-1 opacity-80">
+                    En tu celular escribe: <em>&quot;Se acabó el tamal lojano por hoy&quot;</em> o <em>&quot;Cambia el color principal a vino&quot;</em>. Verás que en menos de 1 segundo la carta del cliente en la otra pantalla oculta el tamal y cambia de color sin recargar.
+                  </p>
+                </li>
+
+                <li className="rounded-xl border border-black/10 bg-[#FAF6F0] p-3.5">
+                  <div className="font-bold text-[#3B2314]">
+                    3. Valida la Cola de Pedidos y el Total de Caja
+                  </div>
+                  <p className="mt-1 opacity-80">
+                    Haz un pedido de prueba desde la App del Cliente (a domicilio o mesa). Verás que aparece al instante en tu celular <strong>debajo del chat</strong>. Al entregar el pedido, toca <strong>&quot;Finalizado&quot;</strong> en tu celular: saldrá de la cola y sumará su valor automáticamente al <strong>Total Vendido</strong>.
+                  </p>
+                </li>
+
+                <li className="rounded-xl border border-black/10 bg-[#FAF6F0] p-3.5">
+                  <div className="font-bold text-[#3B2314]">
+                    4. Prueba las Alertas Proactivas de Agotamiento y Cambio Total de Menú
+                  </div>
+                  <p className="mt-1 opacity-80">
+                    Toca <strong>&quot;Simular alerta: se acabó Tamal lojano&quot;</strong> arriba del chat para probar el aviso inmediato con botón de ocultar y envío por WhatsApp. Luego prueba los botones <strong>&quot;¿Otro día?&quot;</strong> para reemplazar toda la carta en un solo comando.
+                  </p>
+                </li>
+
+                <li className="rounded-xl border border-[#1F5E4B]/25 bg-[#1F5E4B]/5 p-3.5">
+                  <div className="font-bold text-[#1F5E4B]">
+                    5. Conectar cualquier cerebro IA externo (Auto-descubrimiento MCP)
+                  </div>
+                  <p className="mt-1 opacity-85">
+                    La página expone su estructura completa, catálogo, colores, horarios y herramientas CRUD en tiempo real para cualquier agente externo:
+                  </p>
+                  <div className="mt-2 space-y-1 font-mono text-[11px] opacity-85">
+                    <div>Manifest: GET /api/mcp/manifest</div>
+                    <div>Recursos: GET /api/mcp/resources?uri=casona://page/full-state</div>
+                    <div>JSON-RPC 2.0: POST /api/mcp/rpc</div>
+                  </div>
+                </li>
+              </ol>
             </section>
           </div>
         )}

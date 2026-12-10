@@ -9,6 +9,12 @@ import {
   cloneIdentity,
   createInitialTenantState,
 } from '../data/casonaData.ts';
+import {
+  processCustomerSalesChat,
+  type BrainChatResult,
+} from '../ai/customerSalesBrain.ts';
+import { buildFullTenantContextText } from '../ai/knowledgeIndex.ts';
+import { evaluateSystemHealth } from '../monitoring/healthMonitor.ts';
 import type {
   CustomerFeedback,
   Dish,
@@ -132,6 +138,28 @@ export const McpSchemas = {
     active: z.boolean().default(true),
     actor: z.string().default('Dueño'),
   }),
+  actualizar_perfil_negocio: z.object({
+    businessType: z.string().min(3).max(280).optional(),
+    mission: z.string().min(5).max(400).optional(),
+    vision: z.string().min(5).max(400).optional(),
+    values: z.array(z.string().min(2)).optional(),
+    servicePromise: z.string().min(4).max(280).optional(),
+    breakfastHours: z.string().max(40).optional(),
+    cafeteriaHours: z.string().max(40).optional(),
+    kitchenHours: z.string().max(40).optional(),
+    actor: z.string().default('Dueño'),
+  }),
+  actualizar_qr_pago: z.object({
+    enabled: z.boolean().optional(),
+    bankName: z.string().min(2).max(80).optional(),
+    accountType: z.string().min(2).max(60).optional(),
+    accountNumber: z.string().min(4).max(40).optional(),
+    accountHolder: z.string().min(2).max(100).optional(),
+    identification: z.string().min(4).max(40).optional(),
+    qrPayload: z.string().min(4).max(260).optional(),
+    instructions: z.string().min(4).max(240).optional(),
+    actor: z.string().default('Dueño'),
+  }),
   extraer_carta_desde_fotos: z.object({
     sourcePhoto: z.string().optional(),
     actor: z.string().default('Dueño'),
@@ -141,6 +169,38 @@ export const McpSchemas = {
     actor: z.string().default('Dueño'),
   }),
   restaurar_estado_inicial: z.object({
+    actor: z.string().default('Dueño'),
+    clearOrders: z.boolean().optional(),
+  }),
+  reemplazar_menu_completo: z.object({
+    preset: z
+      .enum(['DOMINGO_LOJANO', 'EJECUTIVO', 'TARDE_CAFE', 'FERIADO'])
+      .optional(),
+    menuTitle: z.string().min(2).max(80).optional(),
+    promoTitle: z.string().min(2).max(90).optional(),
+    promoDescription: z.string().min(4).max(240).optional(),
+    categories: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          name: z.string().min(2).max(60),
+          subtitle: z.string().max(120).optional(),
+        }),
+      )
+      .optional(),
+    dishes: z
+      .array(
+        z.object({
+          name: z.string().min(2).max(80),
+          description: z.string().min(3).max(240),
+          price: z.number().positive(),
+          categoryId: z.string().min(1),
+          featured: z.boolean().default(false),
+          allergens: z.array(z.string()).default([]),
+          tags: z.array(z.string()).default([]),
+        }),
+      )
+      .optional(),
     actor: z.string().default('Dueño'),
   }),
 
@@ -154,8 +214,9 @@ export const McpSchemas = {
     tableNumber: z.string().max(30).optional(),
     deliveryAddress: z.string().max(180).optional(),
     deliveryReference: z.string().max(160).optional(),
-    customerName: z.string().min(1).max(60),
-    customerPhone: z.string().max(30).optional(),
+    customerName: z.string().min(2, 'Ingresa tu nombre completo').max(60),
+    customerPhone: z.string().min(7, 'Ingresa un número de celular válido').max(30),
+    paymentMethod: z.enum(['QR_CUENTA', 'CONTRA_ENTREGA_O_CAJA']).optional(),
     channel: z.enum(['QR Web', 'Telegram Bot', 'WhatsApp']).default('QR Web'),
     items: z
       .array(
@@ -198,9 +259,12 @@ const ADMIN_TOOLS = new Set<McpToolName>([
   'actualizar_color_pagina',
   'actualizar_fondo_pagina',
   'actualizar_promocion_dia',
+  'actualizar_perfil_negocio',
+  'actualizar_qr_pago',
   'extraer_carta_desde_fotos',
   'deshacer_ultimo_cambio',
   'restaurar_estado_inicial',
+  'reemplazar_menu_completo',
 ]);
 
 function normalizeText(value: string): string {
@@ -653,6 +717,40 @@ export function executeMcpTool(
       return { success: true, message: msg, data: tenant.promo, mutated: true };
     }
 
+    case 'actualizar_perfil_negocio': {
+      const data = parsed.data as z.infer<typeof McpSchemas.actualizar_perfil_negocio>;
+      saveSnapshot(tenant, 'Actualizar perfil, misión, visión, valores u horarios', data.actor);
+      const bp = tenant.identity.businessProfile;
+      if (data.businessType !== undefined) bp.businessType = data.businessType;
+      if (data.mission !== undefined) bp.mission = data.mission;
+      if (data.vision !== undefined) bp.vision = data.vision;
+      if (data.values !== undefined) bp.values = [...data.values];
+      if (data.servicePromise !== undefined) bp.servicePromise = data.servicePromise;
+      if (data.breakfastHours !== undefined) tenant.identity.hours.breakfast = data.breakfastHours;
+      if (data.cafeteriaHours !== undefined) tenant.identity.hours.cafeteria = data.cafeteriaHours;
+      if (data.kitchenHours !== undefined) tenant.identity.hours.kitchen = data.kitchenHours;
+      const msg = 'Perfil del negocio, valores y horarios actualizados en tiempo real.';
+      logTool(tenant, role, toolName, rawInput, true, msg);
+      return { success: true, message: msg, data: tenant.identity, mutated: true };
+    }
+
+    case 'actualizar_qr_pago': {
+      const data = parsed.data as z.infer<typeof McpSchemas.actualizar_qr_pago>;
+      saveSnapshot(tenant, 'Actualizar cuenta QR de pagos', data.actor);
+      const qr = tenant.identity.paymentQrConfig;
+      if (data.enabled !== undefined) qr.enabled = data.enabled;
+      if (data.bankName !== undefined) qr.bankName = data.bankName;
+      if (data.accountType !== undefined) qr.accountType = data.accountType;
+      if (data.accountNumber !== undefined) qr.accountNumber = data.accountNumber;
+      if (data.accountHolder !== undefined) qr.accountHolder = data.accountHolder;
+      if (data.identification !== undefined) qr.identification = data.identification;
+      if (data.qrPayload !== undefined) qr.qrPayload = data.qrPayload;
+      if (data.instructions !== undefined) qr.instructions = data.instructions;
+      const msg = `Cuenta QR de pagos actualizada (${qr.bankName} · ${qr.accountNumber}).`;
+      logTool(tenant, role, toolName, rawInput, true, msg);
+      return { success: true, message: msg, data: qr, mutated: true };
+    }
+
     case 'extraer_carta_desde_fotos': {
       const data = parsed.data as z.infer<typeof McpSchemas.extraer_carta_desde_fotos>;
       saveSnapshot(tenant, 'Extraer carta completa desde fotos físicas', data.actor);
@@ -703,7 +801,135 @@ export function executeMcpTool(
       tenant.categories = INITIAL_CATEGORIES.map((c) => ({ ...c }));
       tenant.dishes = INITIAL_DISHES.map((d) => ({ ...d }));
       tenant.promo = { ...INITIAL_PROMO };
+      if (data.clearOrders) {
+        tenant.orders = [];
+        tenant.aiSuggestions = [];
+      }
       const msg = 'Página y carta restauradas al diseño y menú original de CASONA LOJAN@.';
+      logTool(tenant, role, toolName, rawInput, true, msg);
+      return { success: true, message: msg, mutated: true };
+    }
+
+    case 'reemplazar_menu_completo': {
+      const data = parsed.data as z.infer<typeof McpSchemas.reemplazar_menu_completo>;
+      saveSnapshot(tenant, `Cambio total del menú (${data.preset || 'Personalizado'})`, data.actor);
+      const rid = tenant.identity.restaurant_id;
+
+      const PRESET_MENUS: Record<
+        string,
+        {
+          menuTitle: string;
+          promoTitle: string;
+          promoDescription: string;
+          categories: { id: string; name: string; subtitle: string }[];
+          dishes: {
+            categoryId: string;
+            name: string;
+            description: string;
+            price: number;
+            featured?: boolean;
+            tags?: string[];
+            allergens?: string[];
+          }[];
+        }
+      > = {
+        DOMINGO_LOJANO: {
+          menuTitle: 'Menú Especial de Domingo',
+          promoTitle: 'Domingo Tradicional en Familia',
+          promoDescription: 'Seco de Chivo + Repe Lojano + Jarra de Horchata para compartir en el patio o a domicilio.',
+          categories: [
+            { id: 'cat-dom-entradas', name: 'Sopas & Entradas de Domingo', subtitle: 'Calentitas desde temprano' },
+            { id: 'cat-dom-fuertes', name: 'Platos Fuertes Tradicionales', subtitle: 'Recetas de la abuela en leña y cocción lenta' },
+            { id: 'cat-dom-bebidas', name: 'Cafés, Horchatas & Jugos', subtitle: 'De fincas lojanas' },
+            { id: 'cat-dom-postres', name: 'Dulces de Domingo', subtitle: 'Artesanales del día' },
+          ],
+          dishes: [
+            { categoryId: 'cat-dom-entradas', name: 'Repe Lojano Dominical', description: 'Crema de guineo verde con quesillo fresco, culantro, aguacate y arroz.', price: 2.75, featured: true, tags: ['Domingo', 'Clásico'], allergens: ['Lácteos'] },
+            { categoryId: 'cat-dom-entradas', name: 'Caldo de Gallina Criolla', description: 'Caldo tradicional con presa de gallina criolla, papa, yuca y hierbita.', price: 4.50, tags: ['Domingo'], allergens: [] },
+            { categoryId: 'cat-dom-entradas', name: 'Tamal Lojano de Chancho', description: 'Maíz molido con relleno tradicional envuelto en hoja de achira.', price: 1.75, tags: ['Tradición'], allergens: [] },
+            { categoryId: 'cat-dom-fuertes', name: 'Seco de Chivo Lojano', description: 'Cocción lenta en chicha de jora y naranjilla con arroz amarillo, maduro y aguacate.', price: 8.90, featured: true, tags: ['Plato Estrella'], allergens: [] },
+            { categoryId: 'cat-dom-fuertes', name: 'Cecina Lojana Completa', description: 'Lomo de cerdo fileteado a la brasa con mote pillo, yuca, curtido y ají de pepa.', price: 8.50, featured: true, tags: ['Insignia'], allergens: ['Huevo', 'Lácteos'] },
+            { categoryId: 'cat-dom-fuertes', name: 'Fritada Lojana Familiar', description: 'Costilla dorada en paila con mote, tostado, maduro y ensalada criolla.', price: 9.25, tags: ['Para compartir'], allergens: [] },
+            { categoryId: 'cat-dom-bebidas', name: 'Jarra de Horchata Lojana', description: 'Infusión fresca de 14 hierbas medicinales con linaza y limón (1 litro).', price: 3.50, tags: ['Para compartir'], allergens: [] },
+            { categoryId: 'cat-dom-bebidas', name: 'Café Pasado de Altura', description: 'Café de especialidad cultivado en Vilcabamba y Quilanga.', price: 1.75, tags: ['Ruta del Café'], allergens: [] },
+            { categoryId: 'cat-dom-postres', name: 'Higos con Queso', description: 'Higos confitados en miel de panela acompañados de quesillo tierno.', price: 3.25, tags: ['Postre típico'], allergens: ['Lácteos'] },
+          ],
+        },
+        EJECUTIVO: {
+          menuTitle: 'Menú Ejecutivo del Día',
+          promoTitle: 'Almuerzo Completo $4.75',
+          promoDescription: 'Incluye sopa del día, plato fuerte a elección, jugo natural y mini café pasado.',
+          categories: [
+            { id: 'cat-ej-almuerzos', name: 'Almuerzos Ejecutivos', subtitle: 'Servicio ágil de 12h00 a 15h30' },
+            { id: 'cat-ej-saludable', name: 'Bowls & Ensaladas', subtitle: 'Opciones ligeras del día' },
+            { id: 'cat-ej-bebidas', name: 'Café & Refrescos', subtitle: 'Para acompañar tu jornada' },
+          ],
+          dishes: [
+            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Tradicional', description: 'Arveja con guineo + Lomo de cerdo asado, arroz, menestra de frejol y jugo.', price: 4.75, featured: true, tags: ['Almuerzo completo'], allergens: [] },
+            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Pollo a la Plancha', description: 'Crema de zapallo + Pechuga a las finas hierbas, puré rústico y ensalada.', price: 4.75, featured: true, tags: ['Ligero'], allergens: ['Lácteos'] },
+            { categoryId: 'cat-ej-saludable', name: 'Ensalada Andina con Quinua y Pollo', description: 'Mix de lechugas, quinua, pollo grillado, aguacate, queso fresco y vinagreta.', price: 5.50, featured: true, tags: ['Saludable'], allergens: ['Lácteos'] },
+            { categoryId: 'cat-ej-bebidas', name: 'Americano / Café de Origen', description: 'Extracción limpia para continuar la tarde.', price: 1.80, tags: ['Café'], allergens: [] },
+            { categoryId: 'cat-ej-bebidas', name: 'Limonada con Hierbaluisa', description: 'Recién preparada con hierbas del huerto.', price: 1.75, tags: ['Refrescante'], allergens: [] },
+          ],
+        },
+        TARDE_CAFE: {
+          menuTitle: 'Menú Tarde de Café & Repostería',
+          promoTitle: 'Tarde Cafetera 2×1 en Filtrados',
+          promoDescription: 'De 15h00 a 18h30 disfruta métodos filtrados V60 y Chemex acompañados de pastelería artesanal.',
+          categories: [
+            { id: 'cat-tc-metodos', name: 'Métodos & Espresso de Especialidad', subtitle: 'Cosecha lojana de altura' },
+            { id: 'cat-tc-salado', name: 'Bocados Salados de la Tarde', subtitle: 'Calientes recién salidos del horno' },
+            { id: 'cat-tc-dulce', name: 'Repostería & Postres', subtitle: 'Maridaje perfecto con tu café' },
+          ],
+          dishes: [
+            { categoryId: 'cat-tc-metodos', name: 'V60 Origen Quilanga', description: 'Notas florales, panela y frutos rojos. Extracción manual en mesa.', price: 3.50, featured: true, tags: ['Especialidad'], allergens: [] },
+            { categoryId: 'cat-tc-metodos', name: 'Latte Vainilla Artesanal', description: 'Doble shot de espresso lojano con leche texturizada.', price: 3.00, tags: ['Caliente'], allergens: ['Lácteos'] },
+            { categoryId: 'cat-tc-salado', name: 'Empapizza Full Queso y Albahaca', description: 'Empanada gigante crujiente rellena de quesillo lojano.', price: 2.25, featured: true, tags: ['Favorito'], allergens: ['Gluten', 'Lácteos'] },
+            { categoryId: 'cat-tc-dulce', name: 'Tiramisú de Café Lojano', description: 'Bizcotela bañada en espresso de la casa y crema mascarpone.', price: 3.75, featured: true, tags: ['Postre'], allergens: ['Gluten', 'Lácteos', 'Huevo'] },
+            { categoryId: 'cat-tc-dulce', name: 'Cheesecake de Maracuyá', description: 'Base de galleta artesanal con coulis de maracuyá fresco.', price: 3.50, tags: ['Fresco'], allergens: ['Gluten', 'Lácteos'] },
+          ],
+        },
+      };
+
+      const selectedPreset =
+        PRESET_MENUS[data.preset === 'FERIADO' ? 'DOMINGO_LOJANO' : data.preset || 'DOMINGO_LOJANO'];
+
+      const cats = data.categories?.length ? data.categories : selectedPreset.categories;
+      const dishList = data.dishes?.length ? data.dishes : selectedPreset.dishes;
+
+      tenant.categories = cats.map((c, idx) => ({
+        id: c.id,
+        restaurant_id: rid,
+        name: c.name,
+        subtitle: c.subtitle,
+        order: idx + 1,
+      }));
+
+      tenant.dishes = dishList.map((d, idx) => ({
+        id: `dish-day-${Date.now()}-${idx}`,
+        restaurant_id: rid,
+        category_id: d.categoryId,
+        name: d.name,
+        description: d.description,
+        price: Number(d.price.toFixed(2)),
+        available: true,
+        featured: Boolean(d.featured),
+        allergens: d.allergens || [],
+        tags: d.tags || ['Menú del día'],
+      }));
+
+      tenant.identity.siteConfig.menuTitle = data.menuTitle || selectedPreset.menuTitle;
+      tenant.promo = {
+        id: `promo-${Date.now()}`,
+        restaurant_id: rid,
+        title: data.promoTitle || selectedPreset.promoTitle,
+        description: data.promoDescription || selectedPreset.promoDescription,
+        badge: 'Carta Renovada Hoy',
+        active: true,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const msg = `Todo el menú del cliente fue reemplazado (${tenant.categories.length} categorías, ${tenant.dishes.length} platos nuevos bajo "${tenant.identity.siteConfig.menuTitle}").`;
       logTool(tenant, role, toolName, rawInput, true, msg);
       return { success: true, message: msg, mutated: true };
     }
@@ -724,10 +950,25 @@ export function executeMcpTool(
 
     case 'registrar_pedido_atomico': {
       const data = parsed.data as z.infer<typeof McpSchemas.registrar_pedido_atomico>;
-      if (data.deliveryMode === 'DOMICILIO' && !data.deliveryAddress?.trim()) {
+      const phoneDigits = data.customerPhone.replace(/\D/g, '');
+      if (phoneDigits.length < 7) {
         return {
           success: false,
-          message: 'Por favor ingresa tu dirección para enviar el pedido a domicilio.',
+          message: 'El número de celular es obligatorio y debe tener al menos 7 dígitos.',
+          mutated: false,
+        };
+      }
+      if (data.deliveryMode === 'DOMICILIO' && (!data.deliveryAddress?.trim() || data.deliveryAddress.trim().length < 5)) {
+        return {
+          success: false,
+          message: 'Por favor ingresa una dirección válida en Loja para el envío a domicilio.',
+          mutated: false,
+        };
+      }
+      if (data.deliveryMode === 'MESA' && !data.tableNumber?.trim()) {
+        return {
+          success: false,
+          message: 'Por favor indica el número de mesa para atenderte en el local.',
           mutated: false,
         };
       }
@@ -755,15 +996,24 @@ export function executeMcpTool(
       const total = Number(
         resolvedItems.reduce((sum, i) => sum + i.price * i.quantity, 0).toFixed(2),
       );
+      const existingIds = new Set(tenant.orders.map((o) => o.id));
+      let generatedId = `PED-${String(tenant.orders.length + 1001)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+      while (existingIds.has(generatedId)) {
+        generatedId = `PED-${Date.now().toString().slice(-4)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      }
       const order: Order = {
-        id: `PED-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: generatedId,
         restaurant_id: tenant.identity.restaurant_id,
         deliveryMode: data.deliveryMode,
-        tableNumber: data.deliveryMode === 'MESA' ? data.tableNumber || 'Mesa por asignar' : undefined,
-        deliveryAddress: data.deliveryMode === 'DOMICILIO' ? data.deliveryAddress : undefined,
-        deliveryReference: data.deliveryMode === 'DOMICILIO' ? data.deliveryReference : undefined,
-        customerName: data.customerName,
-        customerPhone: data.customerPhone,
+        tableNumber: data.deliveryMode === 'MESA' ? data.tableNumber : undefined,
+        deliveryAddress: data.deliveryMode === 'DOMICILIO' ? data.deliveryAddress?.trim() : undefined,
+        deliveryReference:
+          data.deliveryMode === 'DOMICILIO' && data.deliveryReference?.trim()
+            ? data.deliveryReference.trim()
+            : undefined,
+        customerName: data.customerName.trim(),
+        customerPhone: data.customerPhone.trim(),
+        paymentMethod: data.paymentMethod || 'CONTRA_ENTREGA_O_CAJA',
         channel: data.channel,
         items: resolvedItems,
         total,
@@ -771,13 +1021,55 @@ export function executeMcpTool(
         createdAt: new Date().toISOString(),
       };
       tenant.orders.unshift(order);
+
+      // Proactive AI monitoring: alert owner if high demand on any item
+      for (const ordered of resolvedItems) {
+        const totalOrderedUnits = tenant.orders
+          .filter((o) => o.status !== 'FINALIZADO')
+          .flatMap((o) => o.items)
+          .filter((i) => i.dishId === ordered.dishId)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        if (totalOrderedUnits >= 2) {
+          const alreadySuggested = tenant.aiSuggestions.some(
+            (s) => !s.resolved && s.toolInput?.dishId === ordered.dishId,
+          );
+          if (!alreadySuggested) {
+            tenant.aiSuggestions.unshift({
+              id: `ai-sug-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              severity: 'URGENTE',
+              title: `Alta demanda en "${ordered.name}" (${totalOrderedUnits} uds en cola)`,
+              message: `Se están pidiendo varias unidades de "${ordered.name}". Si ya se está agotando en cocina, ocúltalo para evitar sobreventa.`,
+              actionLabel: `Ocultar "${ordered.name}"`,
+              toolName: 'pausar_o_activar_plato',
+              toolInput: { dishId: ordered.dishId, available: false, actor: 'Alerta IA Automática' },
+              resolved: false,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
       const targetText =
         order.deliveryMode === 'DOMICILIO'
           ? `envío a domicilio (${order.deliveryAddress})`
           : `${order.tableNumber}`;
-      const msg = `Pedido ${order.id} confirmado (${targetText}) por $${order.total.toFixed(2)}.`;
+      const msg = `Pedido ${order.id} aceptado (${targetText}) por $${order.total.toFixed(2)}.`;
       logTool(tenant, role, toolName, rawInput, true, msg);
-      return { success: true, message: msg, data: order, mutated: true };
+      return {
+        success: true,
+        message: msg,
+        data: order,
+        mutated: true,
+        ...(tenant.identity.paymentQrConfig.enabled
+          ? {
+              paymentQr: {
+                orderId: order.id,
+                amount: order.total,
+                config: tenant.identity.paymentQrConfig,
+              },
+            }
+          : {}),
+      } as { success: boolean; message: string; data?: unknown; mutated: boolean; paymentQr?: unknown };
     }
 
     case 'registrar_feedback': {
@@ -795,6 +1087,16 @@ export function executeMcpTool(
         createdAt: new Date().toISOString(),
       };
       tenant.feedbacks.unshift(fb);
+      if (fb.type === 'QUEJA' || fb.rating <= 2) {
+        tenant.aiSuggestions.unshift({
+          id: `ai-sug-fb-${Date.now()}`,
+          severity: 'URGENTE',
+          title: `Alerta de satisfacción: ${fb.type} de ${fb.customerName}`,
+          message: `Área "${fb.serviceArea}" (${fb.rating}/5): "${fb.comment}". Te sugiero revisarlo cuanto antes o contactar al cliente.`,
+          resolved: false,
+          createdAt: new Date().toISOString(),
+        });
+      }
       const msg =
         fb.type === 'QUEJA'
           ? 'Tu queja fue enviada directamente al dueño del local. Gracias por ayudarnos a mejorar.'
@@ -823,183 +1125,6 @@ const COLOR_MAP: Record<string, string> = {
   naranja: '#C2410C',
 };
 
-function formatCategoryDishesReply(cat: MenuCategory, dishes: Dish[]): string {
-  const catDishes = dishes.filter((d) => d.category_id === cat.id);
-  if (catDishes.length === 0) {
-    return `La categoría "${cat.name}" actualmente no tiene platos publicados.`;
-  }
-  const available = catDishes.filter((d) => d.available);
-  const soldOut = catDishes.filter((d) => !d.available);
-
-  const lines = available.map(
-    (d) => `• ${d.name} ($${d.price.toFixed(2)}): ${d.description}`,
-  );
-  if (soldOut.length > 0) {
-    lines.push(
-      `Agotados hoy en esta sección: ${soldOut.map((d) => d.name).join(', ')}.`,
-    );
-  }
-  return `En "${cat.name}" tenemos ${catDishes.length} opciones (${available.length} disponibles):\n${lines.join('\n')}`;
-}
-
-function handleComensalChat(tenant: TenantState, message: string): { reply: string; mutated: boolean } {
-  const norm = normalizeText(message);
-
-  // 1. Categorías generales / toda la carta
-  if (
-    (norm.includes('categorias') || norm.includes('secciones') || norm.includes('toda la carta') || norm.includes('todo el menu')) &&
-    !norm.includes('de ')
-  ) {
-    const sorted = [...tenant.categories].sort((a, b) => a.order - b.order);
-    const list = sorted.map((c) => {
-      const count = tenant.dishes.filter((d) => d.category_id === c.id && d.available).length;
-      return `• ${c.name} (${count} disponibles)`;
-    });
-    return {
-      reply: `Nuestra carta actual en ${tenant.identity.siteConfig.heroTitle} tiene ${sorted.length} categorías y ${tenant.dishes.filter((d) => d.available).length} platos disponibles:\n${list.join('\n')}\nPregúntame por cualquier categoría para ver todos sus platos.`,
-      mutated: false,
-    };
-  }
-
-  // 2. Preguntas de categoría o listados ("dame todos los platos de desayuno y energia", "qué hay en postres", "qué bebidas tienen")
-  const asksForList =
-    norm.includes('todos') ||
-    norm.includes('todas') ||
-    norm.includes('dame') ||
-    norm.includes('muestrame') ||
-    norm.includes('lista') ||
-    norm.includes('que hay') ||
-    norm.includes('que tienen') ||
-    norm.includes('platos de') ||
-    norm.includes('categoria');
-
-  const matchedCategory = findCategoryByQuery(tenant.categories, message);
-  if (matchedCategory && (asksForList || extractKeywords(message).length <= 3)) {
-    return {
-      reply: formatCategoryDishesReply(matchedCategory, tenant.dishes),
-      mutated: false,
-    };
-  }
-
-  // 3. Filtro por precio ("menos de $3", "hasta $2.50", "barato")
-  const maxPriceMatch = message.match(/(?:menos de|menor a|hasta|maximo|bajo)\s*\$?\s*(\d+(?:[.,]\d{1,2})?)/i);
-  if (maxPriceMatch) {
-    const maxP = parseFloat(maxPriceMatch[1].replace(',', '.'));
-    const affordable = tenant.dishes.filter((d) => d.available && d.price <= maxP);
-    if (affordable.length === 0) {
-      return { reply: `Por ahora no tenemos platos disponibles de $${maxP.toFixed(2)} o menos.`, mutated: false };
-    }
-    return {
-      reply: `Opciones disponibles de $${maxP.toFixed(2)} o menos (${affordable.length}):\n${affordable
-        .slice(0, 12)
-        .map((d) => `• ${d.name} ($${d.price.toFixed(2)})`)
-        .join('\n')}`,
-      mutated: false,
-    };
-  }
-
-  // 4. Alérgenos y dieta
-  if (norm.includes('mani') || norm.includes('alerg') || norm.includes('gluten') || norm.includes('vegetarian') || norm.includes('lact')) {
-    if (norm.includes('mani')) {
-      return {
-        reply:
-          'Nuestros platos principales no llevan maní. La Ensalada Emporio contiene nueces y el Cappuccino Amaretto notas de almendra.',
-        mutated: false,
-      };
-    }
-    if (norm.includes('gluten')) {
-      const gf = tenant.dishes.filter((d) => d.available && !d.allergens.includes('Gluten'));
-      return {
-        reply: `Tenemos ${gf.length} opciones sin gluten disponibles, por ejemplo:\n${gf
-          .slice(0, 8)
-          .map((d) => `• ${d.name} ($${d.price.toFixed(2)})`)
-          .join('\n')}`,
-        mutated: false,
-      };
-    }
-    if (norm.includes('vegetarian')) {
-      const veg = tenant.dishes.filter(
-        (d) => d.available && d.tags.some((t) => normalizeText(t).includes('vegetarian')),
-      );
-      return {
-        reply:
-          veg.length > 0
-            ? `Opciones vegetarianas disponibles:\n${veg.map((d) => `• ${d.name} ($${d.price.toFixed(2)})`).join('\n')}`
-            : 'Contamos con Humita Lojana, Empapizza de queso, Ensalada Emporio y Arveja con guineo.',
-        mutated: false,
-      };
-    }
-  }
-
-  // 5. Domicilio, horarios, ubicación y promoción actual
-  if (norm.includes('domicilio') || norm.includes('envio') || norm.includes('delivery')) {
-    return {
-      reply:
-        '¡Sí realizamos envíos a domicilio en Loja! Agrega tus platos al carrito, selecciona "A Domicilio" e ingresa tu dirección y teléfono.',
-      mutated: false,
-    };
-  }
-  if (norm.includes('horario') || norm.includes('abren') || norm.includes('cierran')) {
-    return {
-      reply: `Nuestros horarios en ${tenant.identity.siteConfig.heroTitle}: Desayunos ${tenant.identity.hours.breakfast} · Cafetería ${tenant.identity.hours.cafeteria} · Cocina ${tenant.identity.hours.kitchen}.`,
-      mutated: false,
-    };
-  }
-  if (norm.includes('direccion') || norm.includes('ubicacion') || norm.includes('donde quedan')) {
-    return {
-      reply: `Estamos en ${tenant.identity.siteConfig.address} (${tenant.identity.city}).`,
-      mutated: false,
-    };
-  }
-  if (norm.includes('promo') || norm.includes('oferta')) {
-    return {
-      reply: tenant.promo.active
-        ? `Promoción vigente: ${tenant.promo.title} — ${tenant.promo.description}`
-        : 'Hoy no tenemos una promoción activa en portada, pero revisa nuestros Recomendados de la Casa.',
-      mutated: false,
-    };
-  }
-  if (norm.includes('recomiend') || norm.includes('destacad') || norm.includes('mejor')) {
-    const featured = tenant.dishes.filter((d) => d.featured && d.available).slice(0, 3);
-    return {
-      reply: `Hoy te recomendamos:\n${featured
-        .map((d) => `• ${d.name} ($${d.price.toFixed(2)}): ${d.description}`)
-        .join('\n')}`,
-      mutated: false,
-    };
-  }
-
-  // 6. Búsqueda multi-plato por palabra clave ("qué tienen con cecina", "cafés", "sopas", etc.)
-  const multiMatches = findAllDishesByQuery(tenant.dishes, message);
-  if (multiMatches.length > 1 && (asksForList || extractKeywords(message).length <= 2)) {
-    return {
-      reply: `Encontré ${multiMatches.length} opciones relacionadas:\n${multiMatches
-        .slice(0, 10)
-        .map((d) => `• ${d.name} ($${d.price.toFixed(2)}) — ${d.available ? 'Disponible' : 'Agotado hoy'}`)
-        .join('\n')}`,
-      mutated: false,
-    };
-  }
-  if (multiMatches.length >= 1) {
-    const top = multiMatches[0];
-    return {
-      reply: top.available
-        ? `${top.name} está disponible a $${top.price.toFixed(2)}. ${top.description}${
-            top.allergens.length ? ` (Alérgenos: ${top.allergens.join(', ')})` : ''
-          }`
-        : `En este momento ${top.name} está agotado por hoy. ¿Deseas ver otra opción similar?`,
-      mutated: false,
-    };
-  }
-
-  return {
-    reply: `Puedo mostrarte todos los platos de cualquier categoría (${tenant.categories
-      .map((c) => c.name)
-      .join(', ')}), responder dudas sobre alérgenos, precios o envíos a domicilio.`,
-    mutated: false,
-  };
-}
-
 function executeSingleAdminClause(
   restaurantId: string,
   clause: string,
@@ -1008,6 +1133,15 @@ function executeSingleAdminClause(
 ): { reply: string; mutated: boolean } {
   const tenant = getTenant(restaurantId);
   const norm = normalizeText(clause);
+
+  // Business identity introspection for Owner Brain
+  if (norm.includes('mision') || norm.includes('vision') || norm.includes('valores del negocio')) {
+    const bp = tenant.identity.businessProfile;
+    return {
+      reply: `Identidad de ${tenant.identity.siteConfig.heroTitle}:\n• Negocio: ${bp.businessType}\n• Misión: ${bp.mission}\n• Visión: ${bp.vision}\n• Valores: ${bp.values.join(' · ')}`,
+      mutated: false,
+    };
+  }
 
   // A. Introspection queries (AI knows 100% of live page state)
   if (norm.includes('que platos estan agotados') || norm.includes('cuales estan agotados') || norm === 'agotados') {
@@ -1038,12 +1172,12 @@ function executeSingleAdminClause(
   }
 
   if (norm.includes('pedidos pendientes') || norm.includes('cuantos pedidos')) {
-    const pending = tenant.orders.filter((o) => o.status !== 'ENTREGADO');
+    const pending = tenant.orders.filter((o) => o.status !== 'FINALIZADO');
     return {
       reply:
         pending.length > 0
-          ? `Tienes ${pending.length} pedidos en curso: ${pending.map((o) => `${o.id} (${o.deliveryMode}, $${o.total.toFixed(2)})`).join('; ')}.`
-          : 'No hay pedidos pendientes en este momento.',
+          ? `Tienes ${pending.length} pedidos en cola: ${pending.map((o) => `${o.id} (${o.deliveryMode}, $${o.total.toFixed(2)})`).join('; ')}.`
+          : 'No hay pedidos pendientes en la cola en este momento.',
       mutated: false,
     };
   }
@@ -1056,7 +1190,31 @@ function executeSingleAdminClause(
     };
   }
 
-  // B. Rollback & Restore
+  // B. Rollback, Restore & Full Day Menu Replacement ("Otro día")
+  if (
+    norm.includes('otro dia') ||
+    norm.includes('cambia todo el menu') ||
+    norm.includes('cambia toda la carta') ||
+    norm.includes('reemplaza todo el menu') ||
+    norm.includes('renueva todo el menu') ||
+    norm.includes('renueva toda la carta') ||
+    norm.includes('nuevo menu del dia')
+  ) {
+    const preset =
+      norm.includes('ejecutivo') || norm.includes('almuerzo')
+        ? 'EJECUTIVO'
+        : norm.includes('tarde') || norm.includes('cafe') || norm.includes('reposteria')
+          ? 'TARDE_CAFE'
+          : norm.includes('feriado')
+            ? 'FERIADO'
+            : 'DOMINGO_LOJANO';
+    const res = executeMcpTool(restaurantId, 'ADMIN', 'reemplazar_menu_completo', {
+      preset,
+      actor: 'Canal IA Dueño',
+    });
+    return { reply: res.message, mutated: res.mutated };
+  }
+
   if (norm.includes('restaura estado inicial') || norm.includes('restaurar carta inicial')) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'restaurar_estado_inicial', {
       actor: 'Canal IA Dueño',
@@ -1084,14 +1242,22 @@ function executeSingleAdminClause(
   }
 
   // D. Order / Feedback quick actions via chat
-  if (norm.includes('marca') && norm.includes('pedido') && (norm.includes('listo') || norm.includes('entregado') || norm.includes('preparacion'))) {
-    const latest = tenant.orders[0];
+  if (
+    norm.includes('marca') &&
+    norm.includes('pedido') &&
+    (norm.includes('listo') ||
+      norm.includes('finalizado') ||
+      norm.includes('entregado') ||
+      norm.includes('preparacion'))
+  ) {
+    const latest = tenant.orders.find((o) => o.status !== 'FINALIZADO') || tenant.orders[0];
     if (!latest) return { reply: 'No hay pedidos registrados.', mutated: false };
-    latest.status = norm.includes('entregado')
-      ? 'ENTREGADO'
-      : norm.includes('listo')
-        ? 'LISTO'
-        : 'EN_PREPARACION';
+    if (norm.includes('finalizado') || norm.includes('entregado')) {
+      latest.status = 'FINALIZADO';
+      latest.finalizedAt = new Date().toISOString();
+    } else {
+      latest.status = norm.includes('listo') ? 'LISTO' : 'EN_PREPARACION';
+    }
     return { reply: `Pedido ${latest.id} actualizado a ${latest.status}.`, mutated: true };
   }
 
@@ -1519,21 +1685,27 @@ export function processChatWebhook(
   message: string,
   attachmentUrl?: string,
   attachmentType?: 'image' | 'video',
-): { reply: string; mutated: boolean } {
+  sessionId = 'default-web',
+): BrainChatResult {
   const tenant = getTenant(restaurantId);
 
+  // Isolated Brain 1: Customer Sales & Concierge Session
   if (role === 'COMENSAL') {
-    return handleComensalChat(tenant, message);
+    return processCustomerSalesChat(tenant, message, sessionId, (rid, orderInput) =>
+      executeMcpTool(rid, 'COMENSAL', 'registrar_pedido_atomico', orderInput),
+    );
   }
 
-  // Support compound owner instructions separated by ";" or ", <verb>" or " y <verb>"
+  // Isolated Brain 2: Owner Business Management Session
+  // Support compound owner instructions separated by ";" or ", <verb>"
   const clauses = message
     .split(/\s*;\s*|\s*,\s+(?=(?:agrega|crea|pon|cambia|modifica|elimina|borra|pausa|activa|sube|baja|destaca|quita|aplica|extrae|deshaz|marca|renombra|mueve)\b)/i)
     .map((c) => c.trim())
     .filter(Boolean);
 
   if (clauses.length <= 1) {
-    return executeSingleAdminClause(restaurantId, message, attachmentUrl, attachmentType);
+    const res = executeSingleAdminClause(restaurantId, message, attachmentUrl, attachmentType);
+    return { ...res, brain: 'ADMIN_DUENO' };
   }
 
   const replies: string[] = [];
@@ -1543,9 +1715,492 @@ export function processChatWebhook(
     replies.push(r.reply);
     if (r.mutated) anyMutated = true;
   }
-  return { reply: replies.join(' | '), mutated: anyMutated };
+  return { reply: replies.join(' | '), mutated: anyMutated, brain: 'ADMIN_DUENO' };
 }
 
 export function isValidRepoMedia(filename: string): boolean {
   return ALLOWED_MEDIA_FILES.has(filename);
 }
+
+const MCP_TOOL_CATALOG: {
+  name: McpToolName;
+  role: 'ADMIN' | 'COMENSAL';
+  description: string;
+  inputSchema: Record<string, unknown>;
+}[] = [
+  {
+    name: 'agregar_plato',
+    role: 'ADMIN',
+    description: 'Agrega un plato nuevo con precio, categoría, foto/video, etiquetas y alérgenos a la carta en vivo.',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'description', 'price', 'categoryId'],
+      properties: {
+        name: { type: 'string' },
+        description: { type: 'string' },
+        price: { type: 'number' },
+        categoryId: { type: 'string' },
+        photo: { type: 'string' },
+        video: { type: 'string' },
+        featured: { type: 'boolean' },
+        allergens: { type: 'array', items: { type: 'string' } },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'modificar_plato',
+    role: 'ADMIN',
+    description: 'Edita nombre, descripción, precio, categoría, foto, video, disponibilidad o destacado de un plato por dishId.',
+    inputSchema: {
+      type: 'object',
+      required: ['dishId'],
+      properties: {
+        dishId: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        price: { type: 'number' },
+        categoryId: { type: 'string' },
+        available: { type: 'boolean' },
+        featured: { type: 'boolean' },
+        photo: { type: 'string' },
+        video: { type: 'string' },
+        allergens: { type: 'array', items: { type: 'string' } },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'eliminar_plato',
+    role: 'ADMIN',
+    description: 'Elimina permanentemente un plato de la carta mediante su dishId (con snapshot para deshacer).',
+    inputSchema: { type: 'object', required: ['dishId'], properties: { dishId: { type: 'string' } } },
+  },
+  {
+    name: 'pausar_o_activar_plato',
+    role: 'ADMIN',
+    description: 'Marca un plato como disponible (true) o agotado (false).',
+    inputSchema: {
+      type: 'object',
+      required: ['dishId', 'available'],
+      properties: { dishId: { type: 'string' }, available: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'actualizar_precio',
+    role: 'ADMIN',
+    description: 'Actualiza el precio exacto de un plato.',
+    inputSchema: {
+      type: 'object',
+      required: ['dishId', 'newPrice'],
+      properties: { dishId: { type: 'string' }, newPrice: { type: 'number' } },
+    },
+  },
+  {
+    name: 'agregar_categoria',
+    role: 'ADMIN',
+    description: 'Crea una nueva sección/categoría en el menú.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: { name: { type: 'string' }, subtitle: { type: 'string' } },
+    },
+  },
+  {
+    name: 'modificar_categoria',
+    role: 'ADMIN',
+    description: 'Edita el nombre, subtítulo u orden de una categoría existente.',
+    inputSchema: {
+      type: 'object',
+      required: ['categoryId'],
+      properties: { categoryId: { type: 'string' }, name: { type: 'string' }, subtitle: { type: 'string' }, order: { type: 'number' } },
+    },
+  },
+  {
+    name: 'eliminar_categoria',
+    role: 'ADMIN',
+    description: 'Elimina una categoría moviendo sus platos a la primera categoría activa.',
+    inputSchema: { type: 'object', required: ['categoryId'], properties: { categoryId: { type: 'string' } } },
+  },
+  {
+    name: 'operacion_masiva_categoria',
+    role: 'ADMIN',
+    description: 'Pausa, activa o ajusta precios en porcentaje de toda una categoría a la vez.',
+    inputSchema: {
+      type: 'object',
+      required: ['categoryId', 'action'],
+      properties: {
+        categoryId: { type: 'string' },
+        action: { type: 'string', enum: ['PAUSAR', 'ACTIVAR', 'AJUSTAR_PRECIO_PORCENTAJE'] },
+        percentDelta: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'actualizar_texto_pagina',
+    role: 'ADMIN',
+    description: 'Modifica textos visibles de portada, eslogan, esencia, dirección, títulos de secciones, botón de pedido u horarios.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        heroTitle: { type: 'string' },
+        tagline: { type: 'string' },
+        essence: { type: 'string' },
+        address: { type: 'string' },
+        featuredTitle: { type: 'string' },
+        menuTitle: { type: 'string' },
+        orderButtonLabel: { type: 'string' },
+        breakfastHours: { type: 'string' },
+        cafeteriaHours: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'actualizar_color_pagina',
+    role: 'ADMIN',
+    description: 'Cambia la paleta hexadecimal completa del sitio (espresso, colonialGreen, terracotta, cream, toastedGold).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        espresso: { type: 'string' },
+        colonialGreen: { type: 'string' },
+        terracotta: { type: 'string' },
+        cream: { type: 'string' },
+        toastedGold: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'actualizar_fondo_pagina',
+    role: 'ADMIN',
+    description: 'Cambia imagen o video de fondo de la portada (hero) o del fondo general de página (page).',
+    inputSchema: {
+      type: 'object',
+      required: ['url'],
+      properties: {
+        target: { type: 'string', enum: ['hero', 'page'] },
+        mediaType: { type: 'string', enum: ['image', 'video'] },
+        url: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'actualizar_promocion_dia',
+    role: 'ADMIN',
+    description: 'Publica, edita u oculta el banner de promoción del día.',
+    inputSchema: {
+      type: 'object',
+      required: ['title', 'description'],
+      properties: { title: { type: 'string' }, description: { type: 'string' }, badge: { type: 'string' }, active: { type: 'boolean' } },
+    },
+  },
+  {
+    name: 'actualizar_perfil_negocio',
+    role: 'ADMIN',
+    description: 'Edita tipo de negocio, misión, visión, valores, promesa de servicio y horarios (breakfastHours, cafeteriaHours, kitchenHours).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        businessType: { type: 'string' },
+        mission: { type: 'string' },
+        vision: { type: 'string' },
+        values: { type: 'array', items: { type: 'string' } },
+        servicePromise: { type: 'string' },
+        breakfastHours: { type: 'string' },
+        cafeteriaHours: { type: 'string' },
+        kitchenHours: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'actualizar_qr_pago',
+    role: 'ADMIN',
+    description: 'Configura la cuenta bancaria y payload QR que se propone a los clientes al cerrar pedidos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean' },
+        bankName: { type: 'string' },
+        accountType: { type: 'string' },
+        accountNumber: { type: 'string' },
+        accountHolder: { type: 'string' },
+        identification: { type: 'string' },
+        qrPayload: { type: 'string' },
+        instructions: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'reemplazar_menu_completo',
+    role: 'ADMIN',
+    description: 'Cambia toda la carta por un menú del día personalizado o preset (DOMINGO_LOJANO, EJECUTIVO, TARDE_CAFE, FERIADO).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: { type: 'string', enum: ['DOMINGO_LOJANO', 'EJECUTIVO', 'TARDE_CAFE', 'FERIADO'] },
+        menuTitle: { type: 'string' },
+        categories: { type: 'array' },
+        dishes: { type: 'array' },
+      },
+    },
+  },
+  {
+    name: 'extraer_carta_desde_fotos',
+    role: 'ADMIN',
+    description: 'Sincroniza platos desde las cartas físicas fotografiadas.',
+    inputSchema: { type: 'object', properties: { sourcePhoto: { type: 'string' } } },
+  },
+  {
+    name: 'deshacer_ultimo_cambio',
+    role: 'ADMIN',
+    description: 'Revierte 1 o más cambios previos sobre la página/carta.',
+    inputSchema: { type: 'object', properties: { steps: { type: 'number' } } },
+  },
+  {
+    name: 'restaurar_estado_inicial',
+    role: 'ADMIN',
+    description: 'Restaura identidad, colores y carta original de CASONA LOJAN@.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'consultar_menu_y_alergenos',
+    role: 'COMENSAL',
+    description: 'Busca platos por texto o disponibilidad.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, onlyAvailable: { type: 'boolean' } } },
+  },
+  {
+    name: 'registrar_pedido_atomico',
+    role: 'COMENSAL',
+    description: 'Registra un pedido (DOMICILIO o MESA) validando nombre, celular y dirección/mesa obligatorios.',
+    inputSchema: {
+      type: 'object',
+      required: ['deliveryMode', 'customerName', 'customerPhone', 'items'],
+      properties: {
+        deliveryMode: { type: 'string', enum: ['DOMICILIO', 'MESA'] },
+        tableNumber: { type: 'string' },
+        deliveryAddress: { type: 'string' },
+        deliveryReference: { type: 'string' },
+        customerName: { type: 'string' },
+        customerPhone: { type: 'string' },
+        items: { type: 'array' },
+      },
+    },
+  },
+  {
+    name: 'registrar_feedback',
+    role: 'COMENSAL',
+    description: 'Registra calificación, queja o sugerencia del cliente.',
+    inputSchema: {
+      type: 'object',
+      required: ['customerName', 'type', 'serviceArea', 'rating', 'comment'],
+      properties: {
+        customerName: { type: 'string' },
+        type: { type: 'string', enum: ['CALIFICACION', 'QUEJA', 'SUGERENCIA'] },
+        serviceArea: { type: 'string' },
+        rating: { type: 'number' },
+        comment: { type: 'string' },
+      },
+    },
+  },
+];
+
+export function getMcpManifest(restaurantId: string = DEFAULT_RESTAURANT_ID) {
+  const tenant = getTenant(restaurantId);
+  const health = evaluateSystemHealth(restaurantId, tenant);
+  return {
+    protocolVersion: '2025-03-26',
+    serverInfo: {
+      name: 'casona-lojana-page-mcp',
+      version: '2.0.0',
+      restaurantId,
+      description:
+        'Servidor MCP autodescriptivo de CASONA LOJAN@. Expone el 100% del estado de la página web, menú, identidad, diseño y pagos QR para que cualquier cerebro IA externo pueda gestionarla.',
+    },
+    capabilities: {
+      resources: { subscribe: true, listChanged: true },
+      tools: { listChanged: true },
+    },
+    resources: [
+      {
+        uri: 'casona://page/full-state',
+        name: 'Estado completo de la página web (JSON)',
+        description: 'Identidad, perfil del negocio, horarios, paleta, fondos, categorías, platos, QR de pago, pedidos y opiniones.',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'casona://page/context-prompt',
+        name: 'Memoria viva legible para LLM (Markdown/Texto)',
+        description: 'Resumen estructurado y actualizado en tiempo real de toda la página web para inyectar en cualquier cerebro IA.',
+        mimeType: 'text/plain',
+      },
+      {
+        uri: 'casona://menu/catalog',
+        name: 'Catálogo de categorías y platos con IDs exactos',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'casona://business/identity',
+        name: 'Identidad, Misión, Visión, Valores, Horarios, Paleta y Fondos',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'casona://payment/qr',
+        name: 'Configuración de Cuenta Bancaria y QR de Pagos',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'casona://orders/queue',
+        name: 'Cola de pedidos en vivo (Domicilio y Mesa)',
+        mimeType: 'application/json',
+      },
+      {
+        uri: 'casona://health/watchdog',
+        name: 'Monitor determinístico sin IA de servicios e incidentes',
+        mimeType: 'application/json',
+      },
+    ],
+    tools: MCP_TOOL_CATALOG,
+    liveSummary: {
+      heroTitle: tenant.identity.siteConfig.heroTitle,
+      categories: tenant.categories.map((c) => ({ id: c.id, name: c.name })),
+      dishesCount: tenant.dishes.length,
+      ordersInQueue: tenant.orders.filter((o) => o.status !== 'FINALIZADO').length,
+      overallHealth: health.overallStatus,
+    },
+  };
+}
+
+export function readMcpResource(restaurantId: string, uri: string) {
+  const tenant = getTenant(restaurantId);
+  const health = evaluateSystemHealth(restaurantId, tenant);
+  const normalizedUri =
+    uri === 'casona://page/context-summary'
+      ? 'casona://page/context-prompt'
+      : uri === 'casona://page/menu-catalog'
+        ? 'casona://menu/catalog'
+        : uri === 'casona://page/payment-qr'
+          ? 'casona://payment/qr'
+          : uri;
+  switch (normalizedUri) {
+    case 'casona://page/full-state':
+      return { uri: normalizedUri, mimeType: 'application/json', data: tenant };
+    case 'casona://page/context-prompt':
+      return { uri: normalizedUri, mimeType: 'text/plain', text: buildFullTenantContextText(tenant) };
+    case 'casona://menu/catalog':
+      return {
+        uri: normalizedUri,
+        mimeType: 'application/json',
+        data: { categories: tenant.categories, dishes: tenant.dishes, promo: tenant.promo },
+      };
+    case 'casona://business/identity':
+      return { uri: normalizedUri, mimeType: 'application/json', data: tenant.identity };
+    case 'casona://payment/qr':
+      return { uri: normalizedUri, mimeType: 'application/json', data: tenant.identity.paymentQrConfig };
+    case 'casona://orders/queue':
+      return { uri: normalizedUri, mimeType: 'application/json', data: tenant.orders };
+    case 'casona://health/watchdog':
+      return { uri: normalizedUri, mimeType: 'application/json', data: health };
+    default:
+      return null;
+  }
+}
+
+export function handleMcpJsonRpc(
+  restaurantId: string,
+  rpcBody: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> },
+): { response: Record<string, unknown>; mutated: boolean; reason?: string } {
+  const id = rpcBody.id ?? null;
+  const method = rpcBody.method || '';
+  const params = rpcBody.params || {};
+
+  if (method === 'initialize') {
+    const manifest = getMcpManifest(restaurantId);
+    return {
+      mutated: false,
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: manifest.protocolVersion,
+          capabilities: manifest.capabilities,
+          serverInfo: manifest.serverInfo,
+          instructions: readMcpResource(restaurantId, 'casona://page/context-prompt')?.text,
+        },
+      },
+    };
+  }
+
+  if (method === 'resources/list') {
+    const manifest = getMcpManifest(restaurantId);
+    return {
+      mutated: false,
+      response: { jsonrpc: '2.0', id, result: { resources: manifest.resources } },
+    };
+  }
+
+  if (method === 'resources/read') {
+    const uri = String(params.uri || 'casona://page/full-state');
+    const res = readMcpResource(restaurantId, uri);
+    if (!res) {
+      return {
+        mutated: false,
+        response: { jsonrpc: '2.0', id, error: { code: -32602, message: `Recurso no encontrado: ${uri}` } },
+      };
+    }
+    return {
+      mutated: false,
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          contents: [
+            {
+              uri: res.uri,
+              mimeType: res.mimeType,
+              text: res.text ?? JSON.stringify(res.data, null, 2),
+            },
+          ],
+        },
+      },
+    };
+  }
+
+  if (method === 'tools/list') {
+    const manifest = getMcpManifest(restaurantId);
+    return {
+      mutated: false,
+      response: { jsonrpc: '2.0', id, result: { tools: manifest.tools } },
+    };
+  }
+
+  if (method === 'tools/call') {
+    const toolName = String(params.name || '') as McpToolName;
+    const args = (params.arguments as Record<string, unknown>) || {};
+    const role = (params.role as Role) || 'ADMIN';
+    if (!toolName || !(toolName in McpSchemas)) {
+      return {
+        mutated: false,
+        response: { jsonrpc: '2.0', id, error: { code: -32602, message: `Herramienta desconocida: ${toolName}` } },
+      };
+    }
+    const exec = executeMcpTool(restaurantId, role, toolName, args);
+    return {
+      mutated: exec.mutated,
+      reason: exec.message,
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: !exec.success,
+          content: [{ type: 'text', text: JSON.stringify(exec) }],
+        },
+      },
+    };
+  }
+
+  return {
+    mutated: false,
+    response: { jsonrpc: '2.0', id, error: { code: -32601, message: `Método MCP no soportado: ${method}` } },
+  };
+}
+

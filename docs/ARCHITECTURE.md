@@ -1,49 +1,33 @@
-# Documentación Técnica y de Mantenimiento — CASONA LOJAN@
+# Documentación Técnica, Doble Cerebro IA, Monitor Sin IA y MCP Universal — CASONA LOJAN@
 
-Este documento centraliza el contexto de ingeniería, extracción visual y arquitectura para mantenimiento. Ninguno de estos detalles técnicos se muestra al comensal ni al dueño en la interfaz operativa.
+Este documento centraliza la arquitectura técnica para mantenimiento. Los detalles internos de protocolo o grafo no se muestran al comensal.
 
-## 1. Separación de Aplicaciones (Dos Actores)
+## 1. Arquitectura de Dos Cerebros, Conocimiento Vivo y Auto-descubrimiento MCP
 
-1. **App del Cliente (`/`)**:
-   - Experiencia QR / Web pública para comensales en el local o a domicilio.
-   - Permite explorar la carta por categorías, ver detalles y alérgenos, realizar pedidos **A Domicilio** o **En Mesa**, conversar con el mesero virtual y enviar **Calificaciones, Quejas y Sugerencias**.
-2. **App Independiente del Dueño (`/dueno` y `/admin`)**:
-   - Consola autónoma conectada al **Servidor MCP Dual** con **memoria semántica completa de la página**.
-   - Permite CRUD total vía **Canal IA (WhatsApp/Telegram)** o editor visual:
-     - Platos (agregar con foto/video, modificar, pausar/activar, eliminar).
-     - Categorías (agregar, renombrar, reordenar, eliminar).
-     - Apariencia del frontend (textos, paleta de colores, imagen o video de portada/fondo).
-     - Extracción desde las fotos de la carta física (`cARTA1.png`, `cARTAfISICA2.png`, `ImagenCARTAFISICA3.png`, `ImagenCARTAFISICA4.png`, `ImagenCARTAFISICA5.png`).
-     - Generación de **QR para imprimir y descargar como imagen PNG**.
-     - Bandeja de pedidos (domicilio y mesa) y buzón de **Calificaciones y Quejas**.
+1. **Cerebro 1 — Comensal / Ventas (`server/ai/customerSalesBrain.ts` + `server/ai/knowledgeIndex.ts`)**:
+   - **Sesión aislada por cliente (`sessionId`)**: Máquina de estados (`IDLE` → `COLLECTING_ORDER_INFO` → `READY_TO_CONFIRM`) completamente independiente del panel del dueño.
+   - **Índice de Conocimiento Vivo (`server/ai/knowledgeIndex.ts`)**: Resuelve dinámicamente franjas horarias habladas/compactas (ej. `"hasta las 10 y 30 am"` → desayunos `07:30 – 10:30` con `Desayuno Catalina`), misión, visión, valores, reseñas, galería y datos de pago QR directamente desde `TenantState`.
+   - **Cierre atómico con datos obligatorios y Pago QR**: Exige **nombre**, **celular** y **dirección** (`DOMICILIO`) o **mesa** (`MESA`), manteniendo la **referencia del domicilio** opcional. Al aceptar el pedido devuelve la confirmación y la configuración de la cuenta QR (`paymentQr`) para proponer el pago alternativo escaneable.
 
-## 2. Extracción Visual y Fuentes Originales
+2. **Cerebro 2 y Auto-descubrimiento Universal MCP (`server/mcp/mcpServer.ts`)**:
+   - **Protocolo MCP estándar (`GET /api/mcp/manifest`, `GET /api/mcp/resources`, `POST /api/mcp/rpc`)**: Expone el 100% de la estructura viva de la página (`casona://page/full-state`, `casona://page/context-prompt`, `casona://menu/catalog`, `casona://business/identity`, `casona://payment/qr`, `casona://orders/queue`, `casona://health/watchdog`) y todo el catálogo de herramientas Zod para que cualquier cerebro IA externo pueda descubrir y operar el sitio completo.
 
-- **Paleta extraída (`image_a642c90.jpeg`)**:
-  - Marrón Espresso: `#3B2314`
-  - Verde Colonial: `#1F5E4B`
-  - Terracota Casona: `#B85A3A`
-  - Crema Artesanal: `#FAF6F0`
-  - Dorado Tostado: `#D49A42`
-- **Cartas físicas transcritas**: `cARTA1.png`, `cARTAfISICA2.png`, `ImagenCARTAFISICA3.png`, `ImagenCARTAFISICA4.png`, `ImagenCARTAFISICA5.png`.
-- **Fotografías de ambiente**: `Entrada al negocio.png`, `EntradaNegocioAdentroYa.png`, `AmbienteCentral3.png`, `AmbienteCentralCamaraALejada.png`, `Ambiente1.png`, `Ambiente5.png`.
-- **Diagrama de referencia SaaS**: `image_cb9003a1.jpg`.
+3. **Monitor Determinístico de Servicios Sin IA (`server/monitoring/healthMonitor.ts`)**:
+   - Supervisa sin depender de LLMs cinco servicios críticos (`CHAT_COMENSAL`, `CHAT_ADMIN_MCP`, `WEBSOCKET_SYNC`, `PAYMENT_QR_SERVICE`, `PERSISTENCE_STORE`), detecta caídas exactas (como `MISSING_TOKEN`), bloquea webhooks afectados con HTTP `503`, alerta al panel del dueño con opción de notificación por WhatsApp y torna el chat del cliente en estado **Rojo Offline** con el motivo exacto.
 
-## 3. Grafo de Dependencias y Flujo de Datos
+## 2. Grafo de Dependencias y Flujo de Datos
 
 ```
-[server.ts] (Express + WebSocket /ws + /media/* + /api/*)
- ├── [server/mcp/mcpServer.ts] (Validación Zod + Memoria de Página + Roles ADMIN/COMENSAL + Snapshots)
- │    └── [server/data/casonaData.ts] (Estado inicial multi-tenant por restaurant_id UUID)
- └── [src/App.tsx] (Enrutamiento separado: "/" App Cliente vs "/dueno" App Dueño)
-      ├── App Cliente:
-      │    ├── [src/components/HeaderRestaurante.tsx]
-      │    ├── [src/components/DestacadosHoy.tsx]
-      │    ├── [src/components/MenuPorCategorias.tsx]
-      │    ├── [src/components/ModalDetallePlato.tsx]
-      │    ├── [src/components/CartDrawer.tsx] (Soporta DOMICILIO y MESA)
-      │    ├── [src/components/FeedbackSection.tsx] (Calificaciones y Quejas)
-      │    └── [src/components/BotonChatFlotante.tsx]
-      └── App Dueño:
-           └── [src/components/AdminOwnerPanel.tsx] (Canal IA + CRUD Platos/Categorías/Textos/Colores/Fondos + QR Print/PNG + Quejas)
+[server.ts] (Express + WS /ws + /api/system/health + /api/mcp/manifest|resources|rpc + /api/chat/webhook)
+ ├── [server/monitoring/healthMonitor.ts] (Watchdog determinístico sin IA e incidentes)
+ └── [server/mcp/mcpServer.ts] (ADMIN CRUD + MCP JSON-RPC + Snapshots + Cuenta QR)
+      ├── [server/ai/customerSalesBrain.ts] (COMENSAL DST + Guardias obligatorias + Pago QR)
+      │    └── [server/ai/knowledgeIndex.ts] (Consultas horarias dinámicas + Contexto vivo)
+      └── [server/data/casonaData.ts] (Identidad + Cuenta QR inicial + Cartas físicas + Catálogo)
+ └── [src/App.tsx] (Enrutador "/" Cliente vs "/dueno" Dueño + WS auto-reconnect + Sync Salud)
+      ├── App Cliente (/):
+      │    ├── [src/components/CartDrawer.tsx] (Checkout obligatorio + QR de pago alternativo)
+      │    └── [src/components/BotonChatFlotante.tsx] (Chat ventas + QR canvas + Banner Rojo Offline)
+      └── App Dueño (/dueno):
+           └── [src/components/AdminOwnerPanel.tsx] (Monitor Sin IA + Alertas IA + Chat MCP + Cola FIFO + Cuenta QR + Guía MCP)
 ```

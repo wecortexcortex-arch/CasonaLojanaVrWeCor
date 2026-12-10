@@ -1,0 +1,80 @@
+{
+  "project": "CASONA LOJAN@",
+  "updatedAt": "2026-12-10",
+  "nodes": [
+    {
+      "id": "server.ts",
+      "type": "backend-entry",
+      "purpose": "Servidor Express, WebSocket /ws en tiempo real, /api/system/health, /api/mcp/manifest|resources|rpc|execute, /api/chat/health|webhook y /media/*"
+    },
+    {
+      "id": "server/monitoring/healthMonitor.ts",
+      "type": "watchdog-non-ai",
+      "purpose": "Monitor determinístico sin IA de servicios críticos (CHAT_COMENSAL, CHAT_ADMIN_MCP, WEBSOCKET_SYNC, PAYMENT_QR_SERVICE, PERSISTENCE_STORE) e incidentes por código de falla"
+    },
+    {
+      "id": "server/ai/knowledgeIndex.ts",
+      "type": "knowledge-index",
+      "purpose": "Parser de franjas horarias en español y generador de contexto vivo completo del sitio para cerebros internos o MCP externos"
+    },
+    {
+      "id": "server/data/casonaData.ts",
+      "type": "data-store",
+      "purpose": "Identidad corporativa, configuración inicial de Cuenta QR de pago, paleta, cartas físicas y catálogo multi-tenant inicial"
+    },
+    {
+      "id": "server/ai/customerSalesBrain.ts",
+      "type": "ai-brain-comensal",
+      "purpose": "Cerebro 1 aislado para clientes: guardias obligatorias (nombre, celular, dirección/mesa; referencia opcional), cierre con QR de pago y conciencia viva del negocio"
+    },
+    {
+      "id": "server/mcp/mcpServer.ts",
+      "type": "ai-brain-admin-mcp",
+      "purpose": "Cerebro 2 ADMIN, auto-descubrimiento MCP (/api/mcp/manifest, resources, JSON-RPC 2.0), CRUD de platos/categorías/apariencia/QR y snapshots"
+    },
+    {
+      "id": "src/types/restaurant.ts",
+      "type": "types",
+      "purpose": "Contratos TypeScript compartidos incluyendo PaymentQrConfig, SystemHealthReport y Order.customerPhone obligatorio"
+    },
+    {
+      "id": "src/App.tsx",
+      "type": "frontend-router",
+      "purpose": "Enrutamiento separado cliente/dueño, WebSocket persistente con sincronización de TenantState y SystemHealthReport"
+    },
+    {
+      "id": "src/components/BotonChatFlotante.tsx",
+      "type": "frontend-customer-chat",
+      "purpose": "Chat de ventas con tarjeta QR de pago escaneable en confirmación, auto-scroll y banner rojo Offline con razón exacta"
+    },
+    {
+      "id": "src/components/CartDrawer.tsx",
+      "type": "frontend-cart",
+      "purpose": "Carrito con validación obligatoria (nombre, celular, dirección/mesa; referencia opcional) y propuesta QR de pago al confirmar"
+    },
+    {
+      "id": "src/components/AdminOwnerPanel.tsx",
+      "type": "frontend-owner-console",
+      "purpose": "Consola independiente del dueño: Monitor Sin IA, Alertas IA, Chat MCP, Cola FIFO con Finalizado, editor de Cuenta QR y auto-descubrimiento MCP"
+    },
+    {
+      "id": "docs/DATABASE_SCHEMA.sql",
+      "type": "artifact-sql",
+      "purpose": "Esquema relacional multi-tenant con restaurant_id para mantenimiento"
+    }
+  ],
+  "edges": [
+    { "from": "server.ts", "to": "server/monitoring/healthMonitor.ts", "relation": "evaluates & broadcasts non-AI service health + enforces 503 guards" },
+    { "from": "server.ts", "to": "server/mcp/mcpServer.ts", "relation": "imports & executes chat, MCP JSON-RPC, manifest & resources" },
+    { "from": "server.ts", "to": "server/data/casonaData.ts", "relation": "imports tenant defaults & media" },
+    { "from": "server/mcp/mcpServer.ts", "to": "server/ai/customerSalesBrain.ts", "relation": "delegates COMENSAL role to Brain 1" },
+    { "from": "server/mcp/mcpServer.ts", "to": "server/ai/knowledgeIndex.ts", "relation": "generates full MCP context resource" },
+    { "from": "server/ai/customerSalesBrain.ts", "to": "server/ai/knowledgeIndex.ts", "relation": "resolves live schedule & time-window dish queries" },
+    { "from": "server/mcp/mcpServer.ts", "to": "server/data/casonaData.ts", "relation": "reads/clones tenant state" },
+    { "from": "src/App.tsx", "to": "src/components/BotonChatFlotante.tsx", "relation": "renders customer chat" },
+    { "from": "src/App.tsx", "to": "src/components/CartDrawer.tsx", "relation": "renders checkout drawer" },
+    { "from": "src/App.tsx", "to": "src/components/AdminOwnerPanel.tsx", "relation": "renders isolated owner console on /dueno with live systemHealth" },
+    { "from": "src/components/BotonChatFlotante.tsx", "to": "server.ts", "relation": "POST /api/chat/webhook (COMENSAL) & GET /api/chat/health" },
+    { "from": "src/components/AdminOwnerPanel.tsx", "to": "server.ts", "relation": "POST /api/chat/webhook (ADMIN), /api/mcp/execute & /api/system/incidents/*" }
+  ]
+}

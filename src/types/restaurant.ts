@@ -25,6 +25,25 @@ export interface SiteConfig {
   pageBackgroundImage?: string;
 }
 
+export interface BusinessProfile {
+  businessType: string;
+  mission: string;
+  vision: string;
+  values: string[];
+  servicePromise: string;
+}
+
+export interface PaymentQrConfig {
+  enabled: boolean;
+  bankName: string;
+  accountType: string;
+  accountNumber: string;
+  accountHolder: string;
+  identification: string;
+  qrPayload: string;
+  instructions: string;
+}
+
 export interface RestaurantIdentity {
   restaurant_id: string;
   name: string;
@@ -33,6 +52,8 @@ export interface RestaurantIdentity {
   address: string;
   sinceYear: number;
   essence: string;
+  businessProfile: BusinessProfile;
+  paymentQrConfig: PaymentQrConfig;
   channel: 'Telegram Bot' | 'WhatsApp Business';
   adminPhoneWhitelist: string[];
   hours: {
@@ -96,11 +117,62 @@ export interface Order {
   deliveryAddress?: string;
   deliveryReference?: string;
   customerName: string;
-  customerPhone?: string;
+  customerPhone: string;
+  paymentMethod?: 'QR_CUENTA' | 'CONTRA_ENTREGA_O_CAJA';
   channel: 'QR Web' | 'Telegram Bot' | 'WhatsApp';
   items: OrderItem[];
   total: number;
-  status: 'RECIBIDO' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO';
+  status: 'RECIBIDO' | 'EN_PREPARACION' | 'LISTO' | 'FINALIZADO';
+  createdAt: string;
+  finalizedAt?: string;
+}
+
+export type MonitoredServiceId =
+  | 'CHAT_COMENSAL'
+  | 'CHAT_ADMIN_MCP'
+  | 'WEBSOCKET_SYNC'
+  | 'PAYMENT_QR_SERVICE'
+  | 'PERSISTENCE_STORE';
+
+export interface ServiceHealthItem {
+  serviceId: MonitoredServiceId;
+  label: string;
+  status: 'ONLINE' | 'DEGRADED' | 'DOWN';
+  reasonCode: string;
+  reasonMessage: string;
+  detectedAt: string;
+  checkedBy: 'WATCHDOG_SIN_IA';
+}
+
+export interface ServiceIncidentNotification {
+  id: string;
+  serviceId: MonitoredServiceId;
+  serviceLabel: string;
+  severity: 'CRITICO' | 'ADVERTENCIA';
+  reasonCode: string;
+  reasonMessage: string;
+  suggestedAction: string;
+  detectedAt: string;
+  resolved: boolean;
+}
+
+export interface SystemHealthReport {
+  overallStatus: 'OPERATIONAL' | 'DEGRADED' | 'DOWN';
+  checkedAt: string;
+  mode: 'DETERMINISTIC_NON_AI';
+  services: ServiceHealthItem[];
+  incidents: ServiceIncidentNotification[];
+}
+
+export interface AiSuggestion {
+  id: string;
+  severity: 'URGENTE' | 'SUGERENCIA' | 'INFO';
+  title: string;
+  message: string;
+  actionLabel?: string;
+  toolName?: string;
+  toolInput?: Record<string, unknown>;
+  resolved: boolean;
   createdAt: string;
 }
 
@@ -146,6 +218,7 @@ export interface TenantState {
   promo: DailyPromo;
   orders: Order[];
   feedbacks: CustomerFeedback[];
+  aiSuggestions: AiSuggestion[];
   snapshots: HistorySnapshot[];
   mcpLogs: McpToolExecutionLog[];
 }
@@ -157,4 +230,10 @@ export interface ChatBubble {
   timestamp: string;
   attachmentUrl?: string;
   attachmentType?: 'image' | 'video';
+  paymentQr?: {
+    orderId: string;
+    amount: number;
+    config: PaymentQrConfig;
+  };
 }
+

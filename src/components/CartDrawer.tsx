@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   ShoppingBag,
   Trash2,
@@ -7,8 +8,9 @@ import {
   AlertCircle,
   Home,
   UtensilsCrossed,
+  QrCode,
 } from 'lucide-react';
-import type { BrandPalette, DeliveryMode, OrderItem } from '../types/restaurant';
+import type { BrandPalette, DeliveryMode, OrderItem, PaymentQrConfig } from '../types/restaurant';
 
 interface CartDrawerProps {
   items: OrderItem[];
@@ -39,7 +41,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryReference, setDeliveryReference] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    ok: boolean;
+    text: string;
+    paymentQr?: { orderId: string; amount: number; config: PaymentQrConfig };
+  } | null>(null);
 
   const count = items.reduce((acc, i) => acc + i.quantity, 0);
   const total = items.reduce((acc, i) => acc + i.price * i.quantity, 0);
@@ -49,8 +55,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   async function handleConfirmOrder(e: React.FormEvent) {
     e.preventDefault();
     if (items.length === 0 || submitting) return;
-    if (deliveryMode === 'DOMICILIO' && !deliveryAddress.trim()) {
-      setFeedback({ ok: false, text: 'Ingresa tu dirección para el envío a domicilio.' });
+    if (customerName.trim().length < 2) {
+      setFeedback({ ok: false, text: 'Ingresa tu nombre completo (obligatorio).' });
+      return;
+    }
+    if (customerPhone.replace(/\D/g, '').length < 7) {
+      setFeedback({ ok: false, text: 'Ingresa tu número de celular válido (obligatorio).' });
+      return;
+    }
+    if (deliveryMode === 'DOMICILIO' && deliveryAddress.trim().length < 5) {
+      setFeedback({ ok: false, text: 'Ingresa tu dirección exacta en Loja (obligatoria).' });
       return;
     }
 
@@ -70,8 +84,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             deliveryAddress: deliveryMode === 'DOMICILIO' ? deliveryAddress.trim() : undefined,
             deliveryReference:
               deliveryMode === 'DOMICILIO' ? deliveryReference.trim() : undefined,
-            customerName: customerName.trim() || 'Cliente',
-            customerPhone: customerPhone.trim() || undefined,
+            customerName: customerName.trim(),
+            customerPhone: customerPhone.trim(),
             channel: 'QR Web',
             items: items.map((i) => ({
               dishId: i.dishId,
@@ -86,9 +100,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         onOrderConfirmed({ tenant: data.tenant });
         onClearCart();
         setCustomerName('');
+        setCustomerPhone('');
         setDeliveryAddress('');
         setDeliveryReference('');
-        setFeedback({ ok: true, text: data.message });
+        setFeedback({
+          ok: true,
+          text: `${data.message} Como alternativa rápida al efectivo, puedes pagar escaneando nuestro código QR abajo.`,
+          paymentQr: data.paymentQr,
+        });
       } else {
         setFeedback({ ok: false, text: data.message });
       }
@@ -145,21 +164,51 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
 
             {feedback && (
-              <div
-                className="mt-4 flex items-start gap-2 rounded-xl p-3 text-xs font-medium"
-                style={{
-                  backgroundColor: feedback.ok
-                    ? `${palette.colonialGreen}20`
-                    : `${palette.terracotta}20`,
-                  color: feedback.ok ? palette.colonialGreen : palette.terracotta,
-                }}
-              >
-                {feedback.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="mt-4 space-y-3">
+                <div
+                  className="flex items-start gap-2 rounded-xl p-3 text-xs font-medium"
+                  style={{
+                    backgroundColor: feedback.ok
+                      ? `${palette.colonialGreen}20`
+                      : `${palette.terracotta}20`,
+                    color: feedback.ok ? palette.colonialGreen : palette.terracotta,
+                  }}
+                >
+                  {feedback.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <span>{feedback.text}</span>
+                </div>
+
+                {feedback.ok && feedback.paymentQr && (
+                  <div className="rounded-2xl border border-black/10 bg-white p-4 text-center">
+                    <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-[#1F5E4B]">
+                      <QrCode className="h-4 w-4" />
+                      Pagar con QR (Alternativa) · ${feedback.paymentQr.amount.toFixed(2)}
+                    </div>
+                    <div className="mt-3 inline-block rounded-xl border border-black/10 bg-[#FAF6F0] p-2.5">
+                      <QRCodeCanvas
+                        value={`${feedback.paymentQr.config.qrPayload}&order=${feedback.paymentQr.orderId}&amount=${feedback.paymentQr.amount.toFixed(2)}`}
+                        size={156}
+                        fgColor={palette.espresso}
+                        bgColor="#FAF6F0"
+                        level="M"
+                      />
+                    </div>
+                    <div className="mt-2 text-xs">
+                      <div className="font-bold">{feedback.paymentQr.config.bankName}</div>
+                      <div>
+                        {feedback.paymentQr.config.accountType}:{' '}
+                        <strong>{feedback.paymentQr.config.accountNumber}</strong>
+                      </div>
+                      <div className="text-[11px] opacity-75">
+                        {feedback.paymentQr.config.accountHolder}
+                      </div>
+                    </div>
+                  </div>
                 )}
-                <span>{feedback.text}</span>
               </div>
             )}
 
@@ -242,14 +291,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                   <div>
                     <label className="block text-xs font-semibold">
-                      Teléfono / WhatsApp {deliveryMode === 'DOMICILIO' ? '(obligatorio)' : '(opcional)'}
+                      Celular / WhatsApp (obligatorio)
                     </label>
                     <input
                       type="tel"
-                      required={deliveryMode === 'DOMICILIO'}
+                      required
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="Ej. 099 123 4567"
+                      placeholder="Ej. 098 154 6218"
                       className="mt-1 w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-sm focus:outline-none"
                     />
                   </div>
