@@ -1,0 +1,706 @@
+{
+  "passed": 100,
+  "total": 100,
+  "results": [
+    {
+      "id": 1,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Se acabó el tamal lojano por hoy",
+      "ok": true,
+      "reply": "\"Tamal lojano\" marcado como agotado."
+    },
+    {
+      "id": 2,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Activa el tamal lojano",
+      "ok": true,
+      "reply": "\"Tamal lojano\" volvió a estar disponible."
+    },
+    {
+      "id": 3,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Pausa la humita lojana",
+      "ok": true,
+      "reply": "\"Humita lojana\" marcado como agotado."
+    },
+    {
+      "id": 4,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Volvió la humita lojana",
+      "ok": true,
+      "reply": "\"Humita lojana\" volvió a estar disponible."
+    },
+    {
+      "id": 5,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Baja la horchata natural caliente a $1.25",
+      "ok": true,
+      "reply": "Precio de \"Horchata natural caliente\" actualizado a $1.25."
+    },
+    {
+      "id": 6,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Sube el tigrillo a $3.40",
+      "ok": true,
+      "reply": "Precio de \"Tigrillo\" actualizado a $3.40."
+    },
+    {
+      "id": 7,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Cambia el precio del quimbolito a $2.00",
+      "ok": true,
+      "reply": "Precio de \"Quimbolito\" actualizado a $2.00."
+    },
+    {
+      "id": 8,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Se agotó el bolón salvaje",
+      "ok": true,
+      "reply": "\"Bolón salvaje\" marcado como agotado."
+    },
+    {
+      "id": 9,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Habilita el bolón salvaje",
+      "ok": true,
+      "reply": "\"Bolón salvaje\" volvió a estar disponible."
+    },
+    {
+      "id": 10,
+      "tier": "Nivel 1 · Básico",
+      "prompt": "Pon el cappuccino a $2.95",
+      "ok": true,
+      "reply": "Precio de \"Cappuccino\" actualizado a $2.95."
+    },
+    {
+      "id": 11,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Sube 10% al café espresso",
+      "ok": true,
+      "reply": "Precio de \"Café espresso\" actualizado a $2.48."
+    },
+    {
+      "id": 12,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Aplica 20% de descuento al tiramisu emporio lojano",
+      "ok": true,
+      "reply": "Precio de \"Tiramisu emporio lojano\" actualizado a $2.80."
+    },
+    {
+      "id": 13,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Quita de destacados a Desayuno Catalina",
+      "ok": true,
+      "reply": "Plato \"Desayuno Catalina\" actualizado ($3.75)."
+    },
+    {
+      "id": 14,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Destaca el plato Tigrillo",
+      "ok": true,
+      "reply": "Plato \"Tigrillo\" actualizado ($3.40)."
+    },
+    {
+      "id": 15,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Pausa la fritada lojana",
+      "ok": true,
+      "reply": "\"Fritada Lojana\" marcado como agotado."
+    },
+    {
+      "id": 16,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Qué platos están agotados",
+      "ok": true,
+      "reply": "Platos agotados actualmente (1): Fritada Lojana."
+    },
+    {
+      "id": 17,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Activa la fritada lojana",
+      "ok": true,
+      "reply": "\"Fritada Lojana\" volvió a estar disponible."
+    },
+    {
+      "id": 18,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Resumen del menú actual",
+      "ok": true,
+      "reply": "Resumen en vivo: 6 categorías, 61 platos (61 disponibles), 0 pedidos y 1 calificaciones/quejas."
+    },
+    {
+      "id": 19,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Sube el affogato a $5.25",
+      "ok": true,
+      "reply": "Precio de \"Affogato helado con espresso y bombón de chocolate\" actualizado a $5.25."
+    },
+    {
+      "id": 20,
+      "tier": "Nivel 2 · Precios % y Destacados",
+      "prompt": "Deshacer último cambio",
+      "ok": true,
+      "reply": "Revertido (1 paso): \"Precio \"Affogato helado con espresso y bombón de chocolate\": $4.75 → $5.25\"."
+    },
+    {
+      "id": 21,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Seco de Chivo Lojano $7.50",
+      "ok": true,
+      "reply": "Plato \"Seco de Chivo Lojano\" ($7.50) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 22,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Sango de Verde $4.25 en categoría Desayunos",
+      "ok": true,
+      "reply": "Plato \"Sango de Verde\" ($4.25) publicado en Desayunos & Energía."
+    },
+    {
+      "id": 23,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Café Filtrado V60 $3.20 en categoría Café de Especialidad",
+      "ok": true,
+      "reply": "Plato \"Café Filtrado V60\" ($3.20) publicado en Café de Especialidad & Bebidas."
+    },
+    {
+      "id": 24,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Mollete Lojano $2.50 desc: Pan artesanal relleno de quesillo y miel",
+      "ok": true,
+      "reply": "Plato \"Mollete Lojano\" ($2.50) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 25,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Colada Morada $2.80 /media/Ambiente1.png",
+      "ok": true,
+      "reply": "Plato \"Colada Morada\" ($2.80) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 26,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Torta de Higo $3.75 https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+      "ok": true,
+      "reply": "Plato \"Torta de Higo\" ($3.75) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 27,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Guaguas de Pan $1.90 en categoría Postres Artesanales",
+      "ok": true,
+      "reply": "Plato \"Guaguas de Pan\" ($1.90) publicado en Postres Artesanales."
+    },
+    {
+      "id": 28,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Sangría de la Casona $5.50 en categoría Buenos Momentos",
+      "ok": true,
+      "reply": "Plato \"Sangría de la Casona\" ($5.50) publicado en Buenos Momentos."
+    },
+    {
+      "id": 29,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Locro de Papa $4.00 destacado",
+      "ok": true,
+      "reply": "Plato \"Locro de Papa\" ($4.00) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 30,
+      "tier": "Nivel 3 · Creación de Platos",
+      "prompt": "Agrega plato Jugo de Naranjilla $2.10 en categoría Café de Especialidad",
+      "ok": true,
+      "reply": "Plato \"Jugo de Naranjilla\" ($2.10) publicado en Café de Especialidad & Bebidas."
+    },
+    {
+      "id": 31,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Renombra el plato Seco de Chivo Lojano a Seco de Chivo Tradicional",
+      "ok": true,
+      "reply": "Plato \"Seco de Chivo Tradicional\" actualizado ($7.50)."
+    },
+    {
+      "id": 32,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Cambia la descripción de Seco de Chivo Tradicional a: Estofado lento en cerveza artesanal con arroz amarillo y maduro",
+      "ok": true,
+      "reply": "Plato \"Seco de Chivo Tradicional\" actualizado ($7.50)."
+    },
+    {
+      "id": 33,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Sube el Seco de Chivo Tradicional a $8.25",
+      "ok": true,
+      "reply": "Precio de \"Seco de Chivo Tradicional\" actualizado a $8.25."
+    },
+    {
+      "id": 34,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Mueve el plato Mollete Lojano a Postres Artesanales",
+      "ok": true,
+      "reply": "Plato \"Mollete Lojano\" actualizado ($2.50)."
+    },
+    {
+      "id": 35,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Pausa el plato Colada Morada",
+      "ok": true,
+      "reply": "\"Colada Morada\" marcado como agotado."
+    },
+    {
+      "id": 36,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Elimina el plato Jugo de Naranjilla",
+      "ok": true,
+      "reply": "Plato \"Jugo de Naranjilla\" eliminado de la carta."
+    },
+    {
+      "id": 37,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Elimina el plato Guaguas de Pan",
+      "ok": true,
+      "reply": "Plato \"Guaguas de Pan\" eliminado de la carta."
+    },
+    {
+      "id": 38,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Elimina el plato Locro de Papa",
+      "ok": true,
+      "reply": "Plato \"Locro de Papa\" eliminado de la carta."
+    },
+    {
+      "id": 39,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Deshacer último cambio",
+      "ok": true,
+      "reply": "Revertido (1 paso): \"Eliminar plato \"Locro de Papa\"\"."
+    },
+    {
+      "id": 40,
+      "tier": "Nivel 4 · Edición y Eliminación",
+      "prompt": "Elimina el plato Locro de Papa",
+      "ok": true,
+      "reply": "Plato \"Locro de Papa\" eliminado de la carta."
+    },
+    {
+      "id": 41,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Agrega categoría Bebidas Frías de Temporada",
+      "ok": true,
+      "reply": "Categoría \"Bebidas Frías de Temporada\" creada."
+    },
+    {
+      "id": 42,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Agrega categoría Especiales Fin de Semana",
+      "ok": true,
+      "reply": "Categoría \"Especiales Fin de Semana\" creada."
+    },
+    {
+      "id": 43,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Renombra categoría Especiales Fin de Semana a Brunch Lojano",
+      "ok": true,
+      "reply": "Categoría \"Brunch Lojano\" actualizada."
+    },
+    {
+      "id": 44,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Mueve el plato Sango de Verde a Brunch Lojano",
+      "ok": true,
+      "reply": "Plato \"Sango de Verde\" actualizado ($4.25)."
+    },
+    {
+      "id": 45,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Pausa toda la categoría Buenos Momentos",
+      "ok": true,
+      "reply": "11 platos de \"Buenos Momentos\" marcados como agotados."
+    },
+    {
+      "id": 46,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Activa toda la categoría Buenos Momentos",
+      "ok": true,
+      "reply": "11 platos de \"Buenos Momentos\" activados."
+    },
+    {
+      "id": 47,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Aplica 10% de descuento a la categoría Postres Artesanales",
+      "ok": true,
+      "reply": "Precios de 4 platos en \"Postres Artesanales\" ajustados (-10%)."
+    },
+    {
+      "id": 48,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Sube 10% a la categoría Postres Artesanales",
+      "ok": true,
+      "reply": "Precios de 4 platos en \"Postres Artesanales\" ajustados (+10%)."
+    },
+    {
+      "id": 49,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Elimina categoría Bebidas Frías de Temporada",
+      "ok": true,
+      "reply": "Categoría \"Bebidas Frías de Temporada\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 50,
+      "tier": "Nivel 5 · Categorías y Masivos",
+      "prompt": "Elimina categoría Brunch Lojano",
+      "ok": true,
+      "reply": "Categoría \"Brunch Lojano\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 51,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia el título a: CASONA LOJAN@ GOURMET",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 52,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia el eslogan a: Café de altura y cocina patrimonial desde 2012",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 53,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia la esencia a: Sabor auténtico de Loja en el patio más acogedor del centro histórico.",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 54,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia la dirección a: Calle Bolívar 156-29 y Rocafuerte, Loja",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 55,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia título de destacados a: Imperdibles del Chef Hoy",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 56,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia título del menú a: Carta Completa en Vivo",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 57,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia texto del botón pedir a: Ordenar",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 58,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia horario de desayunos a: 07:00 – 11:00",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 59,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia horario de cafetería a: 07:00 – 20:00",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 60,
+      "tier": "Nivel 6 · Textos del Frontend",
+      "prompt": "Cambia el eslogan a: 1era parada de la #rutadelcafé",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    },
+    {
+      "id": 61,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el color botones a vino",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 62,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el color cabecera a #1E293B",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 63,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el color promo a #9A3412",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 64,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el color fondo a #FFFBEB",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 65,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Aplica tema nocturno",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 66,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el fondo de portada al patio central",
+      "ok": true,
+      "reply": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 67,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el fondo de portada a la fachada",
+      "ok": true,
+      "reply": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 68,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Pon video de fondo de portada https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+      "ok": true,
+      "reply": "Fondo de portada actualizado (video)."
+    },
+    {
+      "id": 69,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Cambia el fondo de la página a /media/Ambiente5.png",
+      "ok": true,
+      "reply": "Fondo de página actualizado (image)."
+    },
+    {
+      "id": 70,
+      "tier": "Nivel 7 · Colores y Fondos",
+      "prompt": "Restaura colores originales",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 71,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Pon promoción del día: 2x1 en Horchata Lojana | Válido en local y a domicilio toda la tarde",
+      "ok": true,
+      "reply": "Promoción actualizada: \"2x1 en Horchata Lojana\"."
+    },
+    {
+      "id": 72,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Oculta la promoción",
+      "ok": true,
+      "reply": "Promoción del día ocultada."
+    },
+    {
+      "id": 73,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Pon promoción del día: Combo Desayuno + Café Especial $4.25 | Pídelo hasta las 11h00",
+      "ok": true,
+      "reply": "Promoción actualizada: \"Combo Desayuno + Café Especial $4.25\"."
+    },
+    {
+      "id": 74,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Extraer carta desde fotos de carta física",
+      "ok": true,
+      "reply": "Carta verificada: todos los 61 platos originales están activos."
+    },
+    {
+      "id": 75,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Qué colores tiene la página ahora",
+      "ok": true,
+      "reply": "Colores activos: Cabecera/Texto #3B2314, Botones #1F5E4B, Promos #B85A3A, Fondo #FAF6F0, Dorado #D49A42."
+    },
+    {
+      "id": 76,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Cuántos pedidos hay pendientes",
+      "ok": true,
+      "reply": "No hay pedidos pendientes en este momento."
+    },
+    {
+      "id": 77,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Muestra calificaciones y quejas",
+      "ok": true,
+      "reply": "Total reseñas: 1. Quejas sin revisar: 0."
+    },
+    {
+      "id": 78,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Marca todas las quejas como revisadas",
+      "ok": true,
+      "reply": "Todas las calificaciones y quejas marcadas como revisadas."
+    },
+    {
+      "id": 79,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Quita el fondo de página",
+      "ok": true,
+      "reply": "Fondo de página actualizado (image)."
+    },
+    {
+      "id": 80,
+      "tier": "Nivel 8 · Promos y Operaciones",
+      "prompt": "Cambia el fondo de portada al salón con guitarra",
+      "ok": true,
+      "reply": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 81,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Pausa el Repe Lojano; sube la Fritada Lojana a $9.25",
+      "ok": true,
+      "reply": "\"Repe Lojano\" marcado como agotado. | Precio de \"Fritada Lojana\" actualizado a $9.25."
+    },
+    {
+      "id": 82,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Activa el Repe Lojano; baja la Fritada Lojana a $8.50",
+      "ok": true,
+      "reply": "\"Repe Lojano\" volvió a estar disponible. | Precio de \"Fritada Lojana\" actualizado a $8.50."
+    },
+    {
+      "id": 83,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Agrega categoría Panadería Artesanal; agrega plato Pan de Yuca $1.75 en categoría Panadería Artesanal",
+      "ok": true,
+      "reply": "Categoría \"Panadería Artesanal\" creada. | Plato \"Pan de Yuca\" ($1.75) publicado en Panadería Artesanal."
+    },
+    {
+      "id": 84,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Cambia el color botones a verde; cambia el color cabecera a cafe; cambia el color fondo a crema",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real. | Colores de la página actualizados en tiempo real. | Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 85,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Cambia el título a: CASONA LOJAN@ · TRADICIÓN; cambia el eslogan a: Lo mejor de Loja en tu mesa o domicilio",
+      "ok": true,
+      "reply": "Textos de la página web actualizados. | Textos de la página web actualizados."
+    },
+    {
+      "id": 86,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Agrega plato Empanada de Morocho $2.00; destaca el plato Empanada de Morocho",
+      "ok": true,
+      "reply": "Plato \"Empanada de Morocho\" ($2.00) publicado en Sabor Tradicional de Loja. | Plato \"Empanada de Morocho\" actualizado ($2.00)."
+    },
+    {
+      "id": 87,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Sube la Empanada de Morocho a $2.25; cambia la descripción de Empanada de Morocho a: Crujiente por fuera con carne mechada",
+      "ok": true,
+      "reply": "Precio de \"Empanada de Morocho\" actualizado a $2.25. | Plato \"Empanada de Morocho\" actualizado ($2.25)."
+    },
+    {
+      "id": 88,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Pausa el plato Pan de Yuca; pausa el plato Empanada de Morocho",
+      "ok": true,
+      "reply": "\"Pan de Yuca\" marcado como agotado. | \"Empanada de Morocho\" marcado como agotado."
+    },
+    {
+      "id": 89,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Activa el plato Pan de Yuca; activa el plato Empanada de Morocho",
+      "ok": true,
+      "reply": "\"Pan de Yuca\" volvió a estar disponible. | \"Empanada de Morocho\" volvió a estar disponible."
+    },
+    {
+      "id": 90,
+      "tier": "Nivel 9 · Comandos Compuestos",
+      "prompt": "Elimina el plato Empanada de Morocho; elimina categoría Panadería Artesanal",
+      "ok": true,
+      "reply": "Plato \"Empanada de Morocho\" eliminado de la carta. | Categoría \"Panadería Artesanal\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 91,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Agrega categoría Menú Nocturno; agrega plato Costillas Ahumadas $11.50 en categoría Menú Nocturno; cambia el color cabecera a negro",
+      "ok": true,
+      "reply": "Categoría \"Menú Nocturno\" creada. | Plato \"Costillas Ahumadas\" ($11.50) publicado en Menú Nocturno. | Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 92,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Aplica 25% de descuento a la categoría Menú Nocturno; cambia promoción del día: Noche de Parrilla | 25% OFF en Menú Nocturno",
+      "ok": true,
+      "reply": "Precios de 1 platos en \"Menú Nocturno\" ajustados (-25%). | Promoción actualizada: \"Noche de Parrilla\"."
+    },
+    {
+      "id": 93,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Cambia el fondo de portada al patio central; cambia texto del botón pedir a: ¡Lo quiero!",
+      "ok": true,
+      "reply": "Fondo de portada actualizado (image). | Textos de la página web actualizados."
+    },
+    {
+      "id": 94,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Deshacer 2 cambios",
+      "ok": true,
+      "reply": "Revertido (2 pasos): \"Cambiar fondo (hero)\"."
+    },
+    {
+      "id": 95,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Cambia el color botones a azul; cambia el color promo a naranja; cambia la dirección a: Plaza Central de Loja",
+      "ok": true,
+      "reply": "Colores de la página actualizados en tiempo real. | Colores de la página actualizados en tiempo real. | Textos de la página web actualizados."
+    },
+    {
+      "id": 96,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Agrega plato Brownie con Helado $4.50; destaca el plato Brownie con Helado; cambia el precio del Brownie con Helado a $4.99",
+      "ok": true,
+      "reply": "Plato \"Brownie con Helado\" ($4.50) publicado en Sabor Tradicional de Loja. | Plato \"Brownie con Helado\" actualizado ($4.50). | Precio de \"Brownie con Helado\" actualizado a $4.99."
+    },
+    {
+      "id": 97,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Pausa toda la categoría Menú Nocturno; qué platos están agotados",
+      "ok": true,
+      "reply": "1 platos de \"Menú Nocturno\" marcados como agotados. | Platos agotados actualmente (2): Costillas Ahumadas, Colada Morada."
+    },
+    {
+      "id": 98,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Elimina el plato Brownie con Helado; elimina el plato Costillas Ahumadas; elimina categoría Menú Nocturno",
+      "ok": true,
+      "reply": "Plato \"Brownie con Helado\" eliminado de la carta. | Plato \"Costillas Ahumadas\" eliminado de la carta. | Categoría \"Menú Nocturno\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 99,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Restaura estado inicial",
+      "ok": true,
+      "reply": "Página y carta restauradas al diseño y menú original de CASONA LOJAN@."
+    },
+    {
+      "id": 100,
+      "tier": "Nivel 10 · Estrés Avanzado",
+      "prompt": "Cambia el eslogan a: 1era parada de la #rutadelcafé · Validado con 100 retos",
+      "ok": true,
+      "reply": "Textos de la página web actualizados."
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --color-espresso: #3B2314;
+  --color-colonial: #1F5E4B;
+  --color-terracotta: #B85A3A;
+  --color-cream: #FAF6F0;
+  --color-gold: #D49A42;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #FAF6F0;
+  color: #3B2314;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
