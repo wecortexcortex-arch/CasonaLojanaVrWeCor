@@ -2198,6 +2198,27 @@ export function handleMcpJsonRpc(
     };
   }
 
+  if (method.startsWith('notifications/')) {
+    return {
+      mutated: false,
+      response: { jsonrpc: '2.0', id, result: {} },
+    };
+  }
+
+  if (method === 'ping') {
+    return {
+      mutated: false,
+      response: { jsonrpc: '2.0', id, result: {} },
+    };
+  }
+
+  if (method === 'prompts/list') {
+    return {
+      mutated: false,
+      response: { jsonrpc: '2.0', id, result: { prompts: [] } },
+    };
+  }
+
   return {
     mutated: false,
     response: { jsonrpc: '2.0', id, error: { code: -32601, message: `Método MCP no soportado: ${method}` } },

@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: casona-lojana-qr-mcp
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOW_PUBLIC_DEMO_ADMIN
+        value: "true"
+      - key: WHATSAPP_VERIFY_TOKEN
+        value: casona-verify-token
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: ADMIN_PHONE_WHITELIST
+        sync: false
+      - key: ADMIN_WEBHOOK_PIN
+        sync: false

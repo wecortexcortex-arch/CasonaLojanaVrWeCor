@@ -3,7 +3,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
 import { DEFAULT_RESTAURANT_ID, PHYSICAL_MENU_SOURCES } from './server/data/casonaData.ts';
 import {
   executeMcpTool,
@@ -25,12 +24,96 @@ import {
 } from './server/monitoring/healthMonitor.ts';
 import type { MonitoredServiceId, Order, Role } from './src/types/restaurant.ts';
 
-const PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production';
+const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function normalizeDigits(value: string): string {
+  return value.replace(/\D/g, '');
+}
+
+function resolveChannelRoleAndMessage(
+  rawText: string,
+  senderIdentifier: string,
+  whitelistEnvVar: string | undefined,
+): { role: Role; cleanMessage: string } {
+  const trimmed = rawText.trim();
+  const pin = (process.env.ADMIN_WEBHOOK_PIN || '').trim();
+  const allowDemoAdmin = process.env.ALLOW_PUBLIC_DEMO_ADMIN !== 'false';
+  const whitelist = (whitelistEnvVar || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const normalizedSender = normalizeDigits(senderIdentifier) || senderIdentifier.trim();
+  const inWhitelist =
+    whitelist.length > 0 &&
+    whitelist.some((entry) => {
+      const entryDigits = normalizeDigits(entry);
+      if (entryDigits && normalizedSender) {
+        return normalizedSender.endsWith(entryDigits) || entryDigits.endsWith(normalizedSender);
+      }
+      return entry === senderIdentifier.trim();
+    });
+
+  // Explicit /dueno [PIN] command prefix lets owner switch cleanly from any test phone/chat
+  const ownerPrefixMatch = trimmed.match(/^\/?(?:dueno|admin)(?:\s+(\S+))?(?:\s+([\s\S]+))?$/i);
+  if (ownerPrefixMatch) {
+    const maybePin = ownerPrefixMatch[1] || '';
+    const rest = ownerPrefixMatch[2] || '';
+    if (pin) {
+      if (maybePin === pin && rest.trim()) {
+        return { role: 'ADMIN', cleanMessage: rest.trim() };
+      }
+    } else if (inWhitelist || allowDemoAdmin) {
+      const combined = [maybePin, rest].filter(Boolean).join(' ').trim();
+      if (combined) return { role: 'ADMIN', cleanMessage: combined };
+    }
+  }
+
+  // Explicit /cliente prefix forces COMENSAL perspective for testing customer flow from same phone
+  const clientPrefixMatch = trimmed.match(/^\/?(?:cliente|comensal)\s+([\s\S]+)$/i);
+  if (clientPrefixMatch) {
+    return { role: 'COMENSAL', cleanMessage: clientPrefixMatch[1].trim() };
+  }
+
+  if (inWhitelist) {
+    return { role: 'ADMIN', cleanMessage: trimmed };
+  }
+  if (whitelist.length === 0 && allowDemoAdmin && !pin) {
+    return { role: 'ADMIN', cleanMessage: trimmed };
+  }
+
+  return { role: 'COMENSAL', cleanMessage: trimmed };
+}
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  app.use(['/api', '/mcp'], (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Accept, Mcp-Session-Id',
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -212,6 +295,129 @@ async function startServer() {
     res.json(outcome.response);
   });
 
+  // Standard MCP Streamable HTTP + SSE endpoint for Claude, ChatGPT MCP Connectors, Cursor & MCP Inspector
+  app.get('/mcp', (req, res) => {
+    const restaurantId =
+      (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
+      DEFAULT_RESTAURANT_ID;
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    res.write(`event: endpoint\ndata: /api/mcp/rpc?restaurantId=${encodeURIComponent(restaurantId)}\n\n`);
+    const heartbeat = setInterval(() => {
+      res.write(`: keepalive ${Date.now()}\n\n`);
+    }, 25000);
+    req.on('close', () => {
+      clearInterval(heartbeat);
+    });
+  });
+
+  app.post('/mcp', (req, res) => {
+    const restaurantId =
+      (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
+      DEFAULT_RESTAURANT_ID;
+    const body = req.body || {};
+    const outcome = handleMcpJsonRpc(restaurantId, body);
+    if (outcome.mutated) {
+      broadcastTenantUpdate(restaurantId, outcome.reason || 'Actualización vía MCP Streamable HTTP');
+    }
+    if (body.id === undefined && typeof body.method === 'string' && body.method.startsWith('notifications/')) {
+      res.status(202).end();
+      return;
+    }
+    res.json(outcome.response);
+  });
+
+  // Dynamic OpenAPI 3.1 Schema for ChatGPT Custom GPT Actions
+  app.get('/api/openapi.json', (req, res) => {
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const manifest = getMcpManifest(DEFAULT_RESTAURANT_ID);
+    res.json({
+      openapi: '3.1.0',
+      info: {
+        title: 'CASONA LOJAN@ — MCP Page & Restaurant Live Control API',
+        version: '2.0.0',
+        description:
+          'Permite a ChatGPT leer la carta viva, memoria del negocio y ejecutar herramientas MCP para modificar la web del cliente en tiempo real.',
+      },
+      servers: [{ url: baseUrl }],
+      paths: {
+        '/api/mcp/manifest': {
+          get: {
+            operationId: 'getMcpManifest',
+            summary: 'Lista recursos y herramientas MCP disponibles.',
+            responses: { '200': { description: 'Manifest MCP completo' } },
+          },
+        },
+        '/api/mcp/resources': {
+          get: {
+            operationId: 'readMcpResource',
+            summary: 'Lee un recurso vivo de la página (ej. casona://page/context-prompt, casona://page/full-state).',
+            parameters: [
+              {
+                name: 'uri',
+                in: 'query',
+                required: false,
+                schema: { type: 'string', default: 'casona://page/context-prompt' },
+              },
+            ],
+            responses: { '200': { description: 'Contenido del recurso' } },
+          },
+        },
+        '/api/mcp/execute': {
+          post: {
+            operationId: 'executeMcpTool',
+            summary: 'Ejecuta una herramienta MCP (ADMIN o COMENSAL) sobre la web en tiempo real.',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['toolName'],
+                    properties: {
+                      role: { type: 'string', enum: ['ADMIN', 'COMENSAL'], default: 'ADMIN' },
+                      toolName: {
+                        type: 'string',
+                        enum: manifest.tools.map((t) => t.name),
+                      },
+                      input: { type: 'object', additionalProperties: true },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'Resultado de ejecución y estado sincronizado' } },
+          },
+        },
+        '/api/chat/webhook': {
+          post: {
+            operationId: 'sendChatCommand',
+            summary: 'Envía una instrucción en lenguaje natural como ADMIN (Dueño) o COMENSAL (Cliente).',
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['message'],
+                    properties: {
+                      role: { type: 'string', enum: ['ADMIN', 'COMENSAL'], default: 'ADMIN' },
+                      message: { type: 'string' },
+                      sessionId: { type: 'string', default: 'chatgpt-action' },
+                    },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'Respuesta del agente y estado actualizado' } },
+          },
+        },
+      },
+    });
+  });
+
   app.post('/api/mcp/execute', (req, res) => {
     const {
       restaurantId = DEFAULT_RESTAURANT_ID,
@@ -389,6 +595,189 @@ async function startServer() {
     res.json({ ok: true, feedback: fb, tenant });
   });
 
+  // Native Telegram Bot Webhook (connect via setWebhook -> https://<cloud-url>/api/telegram/webhook)
+  app.post('/api/telegram/webhook', async (req, res) => {
+    const restaurantId =
+      (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
+      DEFAULT_RESTAURANT_ID;
+    const update = req.body as {
+      message?: {
+        chat?: { id?: number | string };
+        from?: { id?: number | string; username?: string; first_name?: string };
+        text?: string;
+        caption?: string;
+      };
+      edited_message?: {
+        chat?: { id?: number | string };
+        from?: { id?: number | string };
+        text?: string;
+        caption?: string;
+      };
+    };
+
+    const msgObj = update?.message || update?.edited_message;
+    const chatId = msgObj?.chat?.id ? String(msgObj.chat.id) : '';
+    const fromId = msgObj?.from?.id ? String(msgObj.from.id) : chatId;
+    const rawText = (msgObj?.text || msgObj?.caption || '').trim();
+
+    if (!chatId || !rawText) {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+
+    if (rawText === '/start' || rawText === '/id') {
+      const helpReply =
+        `CASONA LOJAN@ conectado.\n` +
+        `Tu Chat ID de Telegram es: ${chatId}\n` +
+        `• Envía comandos de dueño (ej. "Se acabó el tamal lojano por hoy" o "/dueno Cambia el color principal a vino").\n` +
+        `• Para probar como cliente escribe: "/cliente quiero ver los desayunos".`;
+      if (process.env.TELEGRAM_BOT_TOKEN) {
+        fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: helpReply }),
+        }).catch(() => {});
+      }
+      res.json({ ok: true, chatId, reply: helpReply });
+      return;
+    }
+
+    const { role, cleanMessage } = resolveChannelRoleAndMessage(
+      rawText,
+      fromId,
+      process.env.ADMIN_TELEGRAM_IDS,
+    );
+
+    const chatResult = processChatWebhook(
+      restaurantId,
+      role,
+      cleanMessage,
+      undefined,
+      undefined,
+      `telegram-${chatId}`,
+    );
+
+    if (chatResult.mutated) {
+      broadcastTenantUpdate(restaurantId, chatResult.reply);
+    }
+
+    if (process.env.TELEGRAM_BOT_TOKEN) {
+      try {
+        await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: chatResult.reply }),
+        });
+      } catch {
+        // Non-fatal if Telegram API is unreachable in local tests
+      }
+    }
+
+    res.json({ ok: true, role, chatId, ...chatResult });
+  });
+
+  // Native WhatsApp Webhook (supports Meta Cloud API verification + Twilio / Meta incoming messages)
+  app.get('/api/whatsapp/webhook', (req, res) => {
+    const mode = req.query['hub.mode'];
+    const token = req.query['hub.verify_token'];
+    const challenge = req.query['hub.challenge'];
+    const expectedToken = process.env.WHATSAPP_VERIFY_TOKEN || 'casona-verify-token';
+    if (mode === 'subscribe' && token === expectedToken && typeof challenge === 'string') {
+      res.status(200).send(challenge);
+      return;
+    }
+    res.status(403).send('Verification failed');
+  });
+
+  app.post('/api/whatsapp/webhook', async (req, res) => {
+    const restaurantId =
+      (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
+      DEFAULT_RESTAURANT_ID;
+    const body = req.body as Record<string, unknown>;
+
+    // Detect Twilio WhatsApp vs Meta Cloud API payload
+    const isTwilio = typeof body.Body === 'string' && typeof body.From === 'string';
+    let senderPhone = '';
+    let rawText = '';
+
+    if (isTwilio) {
+      senderPhone = String(body.From || '');
+      rawText = String(body.Body || '').trim();
+    } else {
+      const entry = (body.entry as Array<Record<string, unknown>> | undefined)?.[0];
+      const changes = (entry?.changes as Array<Record<string, unknown>> | undefined)?.[0];
+      const value = changes?.value as Record<string, unknown> | undefined;
+      const messages = value?.messages as Array<Record<string, unknown>> | undefined;
+      const firstMsg = messages?.[0];
+      senderPhone = String(firstMsg?.from || body.from || 'whatsapp-user');
+      rawText = String(
+        (firstMsg?.text as Record<string, unknown> | undefined)?.body || body.message || '',
+      ).trim();
+    }
+
+    if (!rawText) {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+
+    const { role, cleanMessage } = resolveChannelRoleAndMessage(
+      rawText,
+      senderPhone,
+      process.env.ADMIN_PHONE_WHITELIST,
+    );
+
+    const chatResult = processChatWebhook(
+      restaurantId,
+      role,
+      cleanMessage,
+      undefined,
+      undefined,
+      `whatsapp-${normalizeDigits(senderPhone) || senderPhone}`,
+    );
+
+    if (chatResult.mutated) {
+      broadcastTenantUpdate(restaurantId, chatResult.reply);
+    }
+
+    // Optional Meta Cloud API outbound reply
+    if (
+      !isTwilio &&
+      process.env.WHATSAPP_ACCESS_TOKEN &&
+      process.env.WHATSAPP_PHONE_NUMBER_ID &&
+      senderPhone
+    ) {
+      try {
+        await fetch(
+          `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: senderPhone,
+              type: 'text',
+              text: { body: chatResult.reply },
+            }),
+          },
+        );
+      } catch {
+        // Non-fatal if WhatsApp Graph API is unreachable
+      }
+    }
+
+    if (isTwilio) {
+      res.type('text/xml').send(
+        `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${escapeXml(chatResult.reply)}</Message></Response>`,
+      );
+      return;
+    }
+
+    res.json({ ok: true, role, senderPhone, ...chatResult });
+  });
+
   if (isProd) {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -396,6 +785,7 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
