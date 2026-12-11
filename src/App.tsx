@@ -10,9 +10,12 @@ import { FeedbackSection } from './components/FeedbackSection';
 import { AmbienteGalleryModal } from './components/AmbienteGalleryModal';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import {
+  getApiBaseOverride,
   getAppTarget,
+  getConnectedBackendLabel,
   getCustomerAppPublicUrl,
   ownerFetch,
+  setApiBaseOverride,
   wsUrl,
 } from './lib/api';
 import type {
@@ -99,9 +102,26 @@ export function App() {
     }
   }, []);
 
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [fallbackApiDraft, setFallbackApiDraft] = useState(() => getApiBaseOverride() || '');
+
   useEffect(() => {
     fetchInitialTenant();
   }, [fetchInitialTenant]);
+
+  // Retry automatically while backend wakes up (e.g. Render Free cold start)
+  useEffect(() => {
+    if (tenant) {
+      setLoadTimedOut(false);
+      return;
+    }
+    const retryTimer = setInterval(fetchInitialTenant, 2500);
+    const slowTimer = setTimeout(() => setLoadTimedOut(true), 4500);
+    return () => {
+      clearInterval(retryTimer);
+      clearTimeout(slowTimer);
+    };
+  }, [tenant, fetchInitialTenant]);
 
   useEffect(() => {
     const handlePop = () => setOwnerMode(resolveInitialOwnerMode());
@@ -200,11 +220,46 @@ export function App() {
 
   if (!tenant) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF6F0] text-[#3B2314]">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#FAF6F0] p-6 text-[#3B2314]">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <RefreshCw className="h-4 w-4 animate-spin text-[#1F5E4B]" />
           Cargando CASONA LOJAN@...
         </div>
+        {loadTimedOut && (
+          <div className="w-full max-w-md rounded-2xl border border-[#3B2314]/15 bg-white p-4 text-xs shadow-sm">
+            <p className="font-semibold">
+              Esperando respuesta de: <code className="font-mono">{getConnectedBackendLabel()}</code>
+            </p>
+            <p className="mt-1 opacity-75">
+              En plan gratuito de Render el servidor puede tardar hasta 45s en despertar. Si estás en el Panel del Dueño, también puedes verificar la URL de la App del Cliente:
+            </p>
+            {ownerMode && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setApiBaseOverride(fallbackApiDraft);
+                  setWsNonce((n) => n + 1);
+                  fetchInitialTenant();
+                }}
+                className="mt-3 flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={fallbackApiDraft}
+                  onChange={(e) => setFallbackApiDraft(e.target.value)}
+                  placeholder="https://casona-lojana-cliente.onrender.com"
+                  className="flex-1 rounded-lg border border-black/20 px-2.5 py-1.5 font-mono text-[11px]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#1F5E4B] px-3 py-1.5 font-bold text-white"
+                >
+                  Conectar
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
     );
   }

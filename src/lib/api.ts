@@ -8,6 +8,12 @@ function normalizeOrigin(raw: string | undefined): string {
   if (trimmed.startsWith('localhost') || trimmed.startsWith('127.0.0.1')) {
     return `http://${trimmed}`;
   }
+  // Render Blueprint `fromService` (`property: host`) injects internal service slug without domain (e.g. "casona-lojana-cliente")
+  const [hostOnly, ...rest] = trimmed.split(':');
+  if (!hostOnly.includes('.')) {
+    const portSuffix = rest.length > 0 ? `:${rest.join(':')}` : '';
+    return `https://${hostOnly}.onrender.com${portSuffix}`;
+  }
   return `https://${trimmed}`;
 }
 
