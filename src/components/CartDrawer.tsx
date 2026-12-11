@@ -10,6 +10,7 @@ import {
   UtensilsCrossed,
   QrCode,
 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type { BrandPalette, DeliveryMode, OrderItem, PaymentQrConfig } from '../types/restaurant';
 
 interface CartDrawerProps {
@@ -72,7 +73,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setFeedback(null);
 
     try {
-      const res = await fetch('/api/mcp/execute', {
+      const res = await fetch(apiUrl('/api/mcp/execute'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

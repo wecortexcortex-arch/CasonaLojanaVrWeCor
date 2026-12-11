@@ -122,7 +122,7 @@ export interface Order {
   channel: 'QR Web' | 'Telegram Bot' | 'WhatsApp';
   items: OrderItem[];
   total: number;
-  status: 'RECIBIDO' | 'EN_PREPARACION' | 'LISTO' | 'FINALIZADO';
+  status: 'RECIBIDO' | 'EN_PREPARACION' | 'LISTO' | 'FINALIZADO' | 'CANCELADO';
   createdAt: string;
   finalizedAt?: string;
 }

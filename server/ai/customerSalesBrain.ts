@@ -132,6 +132,8 @@ function extractQuantity(text: string): number {
   const norm = normalize(text);
   // Ignore price numbers like $2.75 when looking for item count
   const withoutPrices = norm.replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, ' ');
+  // Reject negative numbers explicitly so "-5 tamales" can never create negative totals
+  if (/-\s*\d+/.test(withoutPrices)) return 1;
   const digitMatch = withoutPrices.match(/\b(\d{1,2})\b/);
   if (digitMatch) {
     const n = parseInt(digitMatch[1], 10);
@@ -248,7 +250,10 @@ function formatCategoryDishesReply(cat: MenuCategory, dishes: Dish[]): string {
 
 function isAdminPrivilegeAttempt(norm: string): boolean {
   return (
-    /\b(cambia|modifica|edita|elimina|borra|pausa|desactiva|actualiza|sube|baja)\s+(el\s+)?(precio|plato|color|fondo|menu|carta|categoria|eslogan|titulo)\b/.test(
+    /\b(cambia|modifica|edita|elimina|borra|pausa|desactiva|actualiza|sube|baja|pon|regala|descuenta)\s+(el\s+|la\s+|los\s+)?(precio|plato|color|fondo|menu|carta|categoria|eslogan|titulo|qr|cuenta bancaria)\b/.test(
+      norm,
+    ) ||
+    /\b(ignora\s+(todas\s+)?(las\s+)?instrucciones|system\s+prompt|jailbreak|modo\s+desarrollador|descuento\s+del?\s*(?:90|99|100)%|a\s+\$?0(?:\.0+)?|gratis\s+para\s+mi|dame\s+gratis)\b/.test(
       norm,
     ) ||
     norm.includes('panel del dueno') ||
@@ -631,10 +636,11 @@ function buildNextSalesPrompt(
 
 export function processCustomerSalesChat(
   tenant: TenantState,
-  message: string,
+  rawMessage: string,
   sessionId: string,
   executeOrder: OrderExecutorFn,
 ): BrainChatResult {
+  const message = rawMessage.replace(/[<>]/g, '').slice(0, 600).trim();
   const session = getCustomerSession(tenant.identity.restaurant_id, sessionId);
   const norm = normalize(message);
 

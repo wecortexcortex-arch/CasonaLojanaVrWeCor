@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Star, MessageSquareWarning, Send, CheckCircle2 } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type { BrandPalette, CustomerFeedback } from '../types/restaurant';
 
 interface FeedbackSectionProps {
@@ -28,7 +29,7 @@ export const FeedbackSection: React.FC<FeedbackSectionProps> = ({
     setSentMessage(null);
 
     try {
-      const res = await fetch('/api/mcp/execute', {
+      const res = await fetch(apiUrl('/api/mcp/execute'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

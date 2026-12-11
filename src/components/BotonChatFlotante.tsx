@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { MessageCircle, X, Send, Sparkles, WifiOff, RefreshCw, QrCode, Copy, Check } from 'lucide-react';
+import { apiUrl } from '../lib/api';
 import type { BrandPalette, ChatBubble } from '../types/restaurant';
 
 interface BotonChatFlotanteProps {
@@ -64,7 +65,7 @@ export const BotonChatFlotante: React.FC<BotonChatFlotanteProps> = ({
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('/api/chat/health', {
+      const res = await fetch(apiUrl('/api/chat/health'), {
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -131,7 +132,7 @@ export const BotonChatFlotante: React.FC<BotonChatFlotanteProps> = ({
     setSending(true);
 
     try {
-      const res = await fetch('/api/chat/webhook', {
+      const res = await fetch(apiUrl('/api/chat/webhook'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

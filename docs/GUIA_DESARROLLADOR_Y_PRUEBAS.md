@@ -4,50 +4,49 @@ Esta guía te permite **desplegar gratis en la nube**, conectar tu celular por *
 
 ---
 
-## 1. Despliegue en la Nube Gratis (Opción elegida: Render Free Tier)
+## 1. Despliegue en la Nube Gratis (1 Blueprint = 2 URLs Separadas en Render Free Tier)
 
-### ¿Por qué Render Free Web Service?
-- **100% gratuito para pruebas** (sin tarjeta de crédito obligatoria).
-- Soporta **Node.js 22 + Express + WebSockets (`wss://`)** en el mismo puerto (`process.env.PORT`), indispensable para la sincronización instantánea entre dueño y cliente.
-- Incluye `render.yaml` listo para despliegue en 1 clic desde GitHub.
-- *(Alternativa incluida)*: También queda listo `Dockerfile` por si deseas desplegar en **Koyeb Free**, **Hugging Face Spaces (Docker)** o **Google Cloud Run**.
+### ¿Por qué 2 URLs en Render (Cliente + Dueño aislados)?
+- **Aislamiento de fallos**: Si ocurre un error de interfaz o red en el panel del dueño (`casona-lojana-dueno`, Static Site gratuito), la carta digital de los clientes (`casona-lojana-cliente`, Web Service gratuito) **no se detiene ni muestra errores**. Además, puedes actualizar el panel del dueño sin reiniciar el servidor de pedidos, y viceversa.
+- **Seguridad anti-pérdidas (`OWNER_ACCESS_PIN`)**: En producción, la App del Cliente bloquea todo acceso a `/dueno` en su interfaz (`VITE_APP_TARGET=customer`), y el servidor protege todas las rutas administrativas, herramientas MCP de edición, cola de pedidos y caja con un PIN autogenerado (`OWNER_ACCESS_PIN`).
+- **100% gratuito para pruebas** (Static Site gratis + Node Web Service Free con WebSockets `wss://`).
 
-### Pasos para desplegar en Render (5 minutos)
-1. Sube estos cambios a tu repositorio en GitHub (`git add . && git commit -m "chore: cloud deploy + mcp/telegram/whatsapp bridges" && git push`).
-2. Entra a [https://dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** (o **Web Service**).
-3. Conecta tu repositorio de GitHub (`CasonaLojanaVrWeCor`). Render leerá automáticamente `render.yaml`:
-   - **Build Command**: `npm install --include=dev && npm run build` *(necesario porque `NODE_ENV=production` omitiría `vite` si no se incluye `--include=dev`)*
-   - **Start Command**: `npm start` (`NODE_ENV=production tsx server.ts`)
-   - **Health Check Path**: `/api/health`
-   - **Plan**: `Free`
-4. Configura estas **Environment Variables** en Render (según los canales que vayas a probar):
-   | Variable | Valor recomendado para pruebas | Para qué sirve |
+### Pasos para desplegar ambas URLs en 1 clic con Render Blueprint
+1. Sube estos cambios a tu repositorio en GitHub (`git add . && git commit -m "feat: 2-url render blueprint + owner pin + anti-loss hardening" && git push`).
+2. Entra a [https://dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** y conecta tu repositorio (`CasonaLojanaVrWeCor`).
+3. Render leerá automáticamente `render.yaml` y creará **2 servicios conectados**:
+   - **URL 1 — App del Cliente + API/WS/MCP (`casona-lojana-cliente`)**:
+     - URL ejemplo: `https://casona-lojana-cliente.onrender.com/`
+     - `VITE_APP_TARGET=customer` (solo muestra Carta QR, carrito y chat de ventas).
+     - `OWNER_ACCESS_PIN`: **autogenerado por Render** (véelo en Render Dashboard → `casona-lojana-cliente` → **Environment**).
+     - `ALLOW_PUBLIC_DEMO_ADMIN=false` (impide que desconocidos envíen comandos de dueño sin whitelist o PIN).
+   - **URL 2 — App del Dueño (`casona-lojana-dueno`)**:
+     - URL ejemplo: `https://casona-lojana-dueno.onrender.com/`
+     - `VITE_APP_TARGET=owner` y `VITE_API_BASE_URL` enlazado automáticamente a `casona-lojana-cliente`.
+     - Al abrirla te pedirá tu `OWNER_ACCESS_PIN` una sola vez en la sesión.
+4. *(Opcional)* Configura canales externos en `casona-lojana-cliente` → **Environment**:
+   | Variable | Valor recomendado | Para qué sirve |
    |---|---|---|
-   | `NODE_ENV` | `production` | Sirve el frontend compilado (`dist/`) y optimiza el servidor |
-   | `ALLOW_PUBLIC_DEMO_ADMIN` | `true` | Permite probar comandos de dueño fácilmente (pon `false` en producción real) |
+   | `OWNER_ACCESS_PIN` | *(Autogenerado por Render)* | PIN maestro de la App del Dueño, APIs `ADMIN` y MCP `ADMIN` |
    | `TELEGRAM_BOT_TOKEN` | *(Token de @BotFather)* | Permite que el bot responda en Telegram |
-   | `ADMIN_TELEGRAM_IDS` | *(Tu Telegram ID, opcional)* | Lista separada por comas de IDs autorizados como dueño |
+   | `ADMIN_TELEGRAM_IDS` | *(Tu Telegram ID)* | IDs de Telegram autorizados como dueño sin escribir PIN |
    | `ADMIN_PHONE_WHITELIST` | *(Ej: `593991234567`)* | Números WhatsApp autorizados como dueño |
-   | `ADMIN_WEBHOOK_PIN` | *(Ej: `2026`, opcional)* | Si lo defines, exige `/dueno 2026 <orden>` |
+   | `ADMIN_WEBHOOK_PIN` | *(Opcional; por defecto usa `OWNER_ACCESS_PIN`)* | Permite `/dueno <PIN> <orden>` desde cualquier chat |
    | `WHATSAPP_VERIFY_TOKEN` | `casona-verify-token` | Token de verificación para Meta WhatsApp Cloud API |
-   | `WHATSAPP_ACCESS_TOKEN` | *(Opcional Meta Cloud API)* | Token para responder mensajes salientes en Meta WhatsApp |
-   | `WHATSAPP_PHONE_NUMBER_ID` | *(Opcional Meta Cloud API)* | ID del número emisor en Meta |
 
-5. Al terminar el deploy obtendrás tu URL pública HTTPS, por ejemplo:
-   `https://casona-lojana-qr-mcp.onrender.com`
-   - Verifica salud: abre `https://<tu-app>.onrender.com/api/health` → debe responder `{"ok":true,"restaurantId":"casona-lojana-001-uuid"}`.
+5. Verifica salud: abre `https://casona-lojana-cliente.onrender.com/api/health` → debe responder `{"ok":true,"restaurantId":"casona-lojana-001-uuid"}`.
 
-> **Nota sobre Free Tier:** Render apaga la instancia tras 15 minutos sin tráfico; la primera petición después del reposo tarda ~30-50s en despertar. Durante tus pruebas en vivo mantén la pestaña del cliente abierta (el WebSocket reconecta solo).
+> **Nota sobre Free Tier:** `casona-lojana-cliente` se duerme tras 15 minutos sin tráfico (~30–50s al despertar); `casona-lojana-dueno` (Static Site) abre instantáneo. Durante pruebas en vivo mantén la pestaña del cliente abierta (el WebSocket reconecta solo).
 
 ---
 
 ## 2. Arquitectura de Prueba en Dos Pantallas (Cliente vs. Dueño)
 
 1. **Pantalla A (Computadora / Tablet — App del Cliente):**
-   Abre `https://<tu-app>.onrender.com/`
-   Verás la carta digital QR, categorías, precios, horarios, botón flotante de chat de ventas y carrito.
+   Abre `https://casona-lojana-cliente.onrender.com/`
+   Verás la carta digital QR, categorías, precios, horarios, botón flotante de chat de ventas y carrito (sin botones ni rutas de dueño).
 2. **Pantalla B (Tu Celular — App del Dueño):**
-   Abre `https://<tu-app>.onrender.com/dueno` (o escanea el QR en la pestaña **Celular y Guía** de `/dueno`).
+   Abre `https://casona-lojana-dueno.onrender.com/`, ingresa tu `OWNER_ACCESS_PIN` y gestiona pedidos, precios o diseño en tiempo real.
 
 ---
 

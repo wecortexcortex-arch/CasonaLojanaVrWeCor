@@ -1,6 +1,7 @@
 services:
+  # 1) URL Pública para Clientes (Carta QR + Carrito + Chat Ventas + Core API/WS/MCP)
   - type: web
-    name: casona-lojana-qr-mcp
+    name: casona-lojana-cliente
     runtime: node
     plan: free
     region: oregon
@@ -10,8 +11,12 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: VITE_APP_TARGET
+        value: customer
+      - key: OWNER_ACCESS_PIN
+        generateValue: true
       - key: ALLOW_PUBLIC_DEMO_ADMIN
-        value: "true"
+        value: "false"
       - key: WHATSAPP_VERIFY_TOKEN
         value: casona-verify-token
       - key: TELEGRAM_BOT_TOKEN
@@ -22,3 +27,31 @@ services:
         sync: false
       - key: ADMIN_WEBHOOK_PIN
         sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+
+  # 2) URL Privada Independiente para el Dueño (Static Site Free aislado de fallos de UI)
+  - type: web
+    name: casona-lojana-dueno
+    runtime: static
+    buildCommand: npm install --include=dev && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_APP_TARGET
+        value: owner
+      - key: VITE_API_BASE_URL
+        fromService:
+          type: web
+          name: casona-lojana-cliente
+          property: host
+      - key: VITE_CUSTOMER_APP_URL
+        fromService:
+          type: web
+          name: casona-lojana-cliente
+          property: host

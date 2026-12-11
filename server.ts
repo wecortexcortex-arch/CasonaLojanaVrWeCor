@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import express from 'express';
@@ -10,6 +11,7 @@ import {
   getPageMemory,
   getTenant,
   handleMcpJsonRpc,
+  isAdminTool,
   isValidRepoMedia,
   processChatWebhook,
   readMcpResource,
@@ -22,10 +24,60 @@ import {
   restoreServiceHealth,
   setWebSocketClientCount,
 } from './server/monitoring/healthMonitor.ts';
-import type { MonitoredServiceId, Order, Role } from './src/types/restaurant.ts';
+import type { MonitoredServiceId, Order, Role, TenantState } from './src/types/restaurant.ts';
 
 const isProd = process.env.NODE_ENV === 'production';
 const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
+
+const ownerSessionTokens = new Set<string>();
+const wsIsAdminClient = new WeakMap<WebSocket, boolean>();
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getConfiguredOwnerPin(): string {
+  return (process.env.OWNER_ACCESS_PIN || process.env.OWNER_ADMIN_KEY || '').trim();
+}
+
+function isTokenValidForOwner(token: string | undefined): boolean {
+  const configuredPin = getConfiguredOwnerPin();
+  if (!configuredPin) return true;
+  if (!token) return false;
+  if (ownerSessionTokens.has(token)) return true;
+  return timingSafeEqualStr(token, configuredPin);
+}
+
+function extractRequestToken(req: express.Request): string | undefined {
+  const headerToken = req.headers['x-owner-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) return headerToken.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  if (typeof req.query.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
+  return undefined;
+}
+
+function isOwnerAuthorized(req: express.Request): boolean {
+  return isTokenValidForOwner(extractRequestToken(req));
+}
+
+function sanitizeTenantForPublic(tenant: TenantState): TenantState {
+  if (!getConfiguredOwnerPin()) return tenant;
+  return {
+    ...tenant,
+    orders: [],
+    aiSuggestions: [],
+    snapshots: [],
+    mcpLogs: [],
+  };
+}
 
 function escapeXml(value: string): string {
   return value
@@ -46,8 +98,9 @@ function resolveChannelRoleAndMessage(
   whitelistEnvVar: string | undefined,
 ): { role: Role; cleanMessage: string } {
   const trimmed = rawText.trim();
-  const pin = (process.env.ADMIN_WEBHOOK_PIN || '').trim();
-  const allowDemoAdmin = process.env.ALLOW_PUBLIC_DEMO_ADMIN !== 'false';
+  const configuredOwnerPin = getConfiguredOwnerPin();
+  const pin = (process.env.ADMIN_WEBHOOK_PIN || configuredOwnerPin).trim();
+  const allowDemoAdmin = process.env.ALLOW_PUBLIC_DEMO_ADMIN !== 'false' && !configuredOwnerPin;
   const whitelist = (whitelistEnvVar || '')
     .split(',')
     .map((s) => s.trim())
@@ -70,9 +123,11 @@ function resolveChannelRoleAndMessage(
     const maybePin = ownerPrefixMatch[1] || '';
     const rest = ownerPrefixMatch[2] || '';
     if (pin) {
-      if (maybePin === pin && rest.trim()) {
+      if (maybePin && timingSafeEqualStr(maybePin, pin) && rest.trim()) {
         return { role: 'ADMIN', cleanMessage: rest.trim() };
       }
+      // Explicitly reject unauthorized /dueno prefix into COMENSAL (which blocks admin intents)
+      return { role: 'COMENSAL', cleanMessage: trimmed };
     } else if (inWhitelist || allowDemoAdmin) {
       const combined = [maybePin, rest].filter(Boolean).join(' ').trim();
       if (combined) return { role: 'ADMIN', cleanMessage: combined };
@@ -106,7 +161,7 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, Accept, Mcp-Session-Id',
+      'Content-Type, Authorization, Accept, Mcp-Session-Id, x-owner-token',
     );
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -120,17 +175,27 @@ async function startServer() {
 
   function broadcastTenantUpdate(restaurantId: string, reason: string) {
     const tenant = getTenant(restaurantId);
-    const payload = JSON.stringify({
+    const pageMemory = getPageMemory(restaurantId);
+    const systemHealth = evaluateSystemHealth(restaurantId, tenant);
+    const adminPayload = JSON.stringify({
       type: 'TENANT_UPDATED',
       restaurantId,
       reason,
       tenant,
-      pageMemory: getPageMemory(restaurantId),
-      systemHealth: evaluateSystemHealth(restaurantId, tenant),
+      pageMemory,
+      systemHealth,
+    });
+    const publicPayload = JSON.stringify({
+      type: 'TENANT_UPDATED',
+      restaurantId,
+      reason,
+      tenant: sanitizeTenantForPublic(tenant),
+      pageMemory,
+      systemHealth,
     });
     for (const client of wss.clients) {
       if (client.readyState === WebSocket.OPEN) {
-        client.send(payload);
+        client.send(wsIsAdminClient.get(client) ? adminPayload : publicPayload);
       }
     }
   }
@@ -149,14 +214,18 @@ async function startServer() {
     }
   }
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    const urlObj = new URL(req.url || '/ws', 'http://localhost');
+    const token = urlObj.searchParams.get('token') || undefined;
+    const isAdmin = isTokenValidForOwner(token);
+    wsIsAdminClient.set(ws, isAdmin);
     setWebSocketClientCount(DEFAULT_RESTAURANT_ID, wss.clients.size);
     const tenant = getTenant(DEFAULT_RESTAURANT_ID);
     ws.send(
       JSON.stringify({
         type: 'TENANT_SNAPSHOT',
         restaurantId: DEFAULT_RESTAURANT_ID,
-        tenant,
+        tenant: isAdmin ? tenant : sanitizeTenantForPublic(tenant),
         pageMemory: getPageMemory(DEFAULT_RESTAURANT_ID),
         systemHealth: evaluateSystemHealth(DEFAULT_RESTAURANT_ID, tenant),
       }),
@@ -184,6 +253,32 @@ async function startServer() {
     res.json({ ok: true, restaurantId: DEFAULT_RESTAURANT_ID });
   });
 
+  app.get('/api/owner/auth-status', (req, res) => {
+    const pinRequired = Boolean(getConfiguredOwnerPin());
+    res.json({
+      pinRequired,
+      authenticated: isOwnerAuthorized(req),
+    });
+  });
+
+  app.post('/api/owner/auth', (req, res) => {
+    const configuredPin = getConfiguredOwnerPin();
+    if (!configuredPin) {
+      const token = crypto.randomBytes(24).toString('hex');
+      ownerSessionTokens.add(token);
+      res.json({ ok: true, token, pinRequired: false });
+      return;
+    }
+    const { pin = '' } = req.body as { pin?: string };
+    if (typeof pin !== 'string' || !pin || !timingSafeEqualStr(pin, configuredPin)) {
+      res.status(401).json({ ok: false, error: 'PIN de dueño incorrecto.' });
+      return;
+    }
+    const token = crypto.randomBytes(24).toString('hex');
+    ownerSessionTokens.add(token);
+    res.json({ ok: true, token, pinRequired: true });
+  });
+
   // Non-AI Deterministic Health Watchdog endpoints
   app.get('/api/system/health', (req, res) => {
     const restaurantId =
@@ -194,6 +289,10 @@ async function startServer() {
   });
 
   app.post('/api/system/incidents/simulate', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado: se requiere acceso del dueño.' });
+      return;
+    }
     const {
       restaurantId = DEFAULT_RESTAURANT_ID,
       serviceId = 'CHAT_COMENSAL',
@@ -215,6 +314,10 @@ async function startServer() {
   });
 
   app.post('/api/system/incidents/restore', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado: se requiere acceso del dueño.' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID, serviceId = 'CHAT_COMENSAL' } = req.body as {
       restaurantId?: string;
       serviceId?: MonitoredServiceId;
@@ -225,6 +328,10 @@ async function startServer() {
   });
 
   app.post('/api/system/incidents/:incidentId/resolve', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado: se requiere acceso del dueño.' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID } = req.body as { restaurantId?: string };
     resolveIncidentById(restaurantId, req.params.incidentId);
     broadcastSystemHealth(restaurantId);
@@ -254,8 +361,9 @@ async function startServer() {
   app.get('/api/tenant/:restaurantId', (req, res) => {
     const restaurantId = req.params.restaurantId || DEFAULT_RESTAURANT_ID;
     const tenant = getTenant(restaurantId);
+    const authorized = isOwnerAuthorized(req);
     res.json({
-      tenant,
+      tenant: authorized ? tenant : sanitizeTenantForPublic(tenant),
       pageMemory: getPageMemory(restaurantId),
       systemHealth: evaluateSystemHealth(restaurantId, tenant),
       physicalMenuSources: PHYSICAL_MENU_SOURCES,
@@ -276,6 +384,13 @@ async function startServer() {
       DEFAULT_RESTAURANT_ID;
     const uri =
       (typeof req.query.uri === 'string' && req.query.uri) || 'casona://page/full-state';
+    if (
+      !isOwnerAuthorized(req) &&
+      (uri === 'casona://page/full-state' || uri === 'casona://orders/queue')
+    ) {
+      res.status(401).json({ error: 'No autorizado para leer pedidos privados sin token de dueño.' });
+      return;
+    }
     const resource = readMcpResource(restaurantId, uri);
     if (!resource) {
       res.status(404).json({ error: `Recurso MCP no encontrado: ${uri}` });
@@ -288,7 +403,9 @@ async function startServer() {
     const restaurantId =
       (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
       DEFAULT_RESTAURANT_ID;
-    const outcome = handleMcpJsonRpc(restaurantId, req.body || {});
+    const outcome = handleMcpJsonRpc(restaurantId, req.body || {}, {
+      allowAdmin: isOwnerAuthorized(req),
+    });
     if (outcome.mutated) {
       broadcastTenantUpdate(restaurantId, outcome.reason || 'Actualización vía MCP JSON-RPC');
     }
@@ -318,7 +435,9 @@ async function startServer() {
       (typeof req.query.restaurantId === 'string' && req.query.restaurantId) ||
       DEFAULT_RESTAURANT_ID;
     const body = req.body || {};
-    const outcome = handleMcpJsonRpc(restaurantId, body);
+    const outcome = handleMcpJsonRpc(restaurantId, body, {
+      allowAdmin: isOwnerAuthorized(req),
+    });
     if (outcome.mutated) {
       broadcastTenantUpdate(restaurantId, outcome.reason || 'Actualización vía MCP Streamable HTTP');
     }
@@ -436,13 +555,23 @@ async function startServer() {
       return;
     }
 
+    const authorized = isOwnerAuthorized(req);
+    if ((role === 'ADMIN' || isAdminTool(toolName)) && !authorized) {
+      res.status(401).json({
+        success: false,
+        message: 'No autorizado: acción exclusiva del dueño del local.',
+      });
+      return;
+    }
+
     const result = executeMcpTool(restaurantId, role, toolName, input);
     if (result.mutated) {
       broadcastTenantUpdate(restaurantId, result.message);
     }
+    const tenant = getTenant(restaurantId);
     res.status(result.success ? 200 : 400).json({
       ...result,
-      tenant: getTenant(restaurantId),
+      tenant: authorized ? tenant : sanitizeTenantForPublic(tenant),
       pageMemory: getPageMemory(restaurantId),
     });
   });
@@ -466,6 +595,12 @@ async function startServer() {
 
     if (!message.trim()) {
       res.status(400).json({ error: 'Mensaje vacío' });
+      return;
+    }
+
+    const authorized = isOwnerAuthorized(req);
+    if (role === 'ADMIN' && !authorized) {
+      res.status(401).json({ error: 'No autorizado: el canal del dueño requiere autenticación.' });
       return;
     }
 
@@ -504,22 +639,44 @@ async function startServer() {
     if (chatResult.mutated) {
       broadcastTenantUpdate(restaurantId, chatResult.reply);
     }
+    const tenant = getTenant(restaurantId);
     res.json({
       ...chatResult,
-      tenant: getTenant(restaurantId),
+      tenant: authorized ? tenant : sanitizeTenantForPublic(tenant),
       pageMemory: getPageMemory(restaurantId),
     });
   });
 
   app.post('/api/orders/:orderId/status', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado: solo el dueño puede cambiar estados de pedidos.' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID, status } = req.body as {
       restaurantId?: string;
       status: Order['status'];
     };
+    const validStatuses: Order['status'][] = [
+      'RECIBIDO',
+      'EN_PREPARACION',
+      'LISTO',
+      'FINALIZADO',
+      'CANCELADO',
+    ];
+    if (!validStatuses.includes(status)) {
+      res.status(400).json({ error: 'Estado de pedido inválido' });
+      return;
+    }
     const tenant = getTenant(restaurantId);
     const order = tenant.orders.find((o) => o.id === req.params.orderId);
     if (!order) {
       res.status(404).json({ error: 'Pedido no encontrado' });
+      return;
+    }
+    if (order.status === 'FINALIZADO' || order.status === 'CANCELADO') {
+      res.status(409).json({
+        error: `El pedido ${order.id} ya fue cerrado como ${order.status} y no puede alterarse para proteger la caja.`,
+      });
       return;
     }
     order.status = status;
@@ -531,6 +688,10 @@ async function startServer() {
   });
 
   app.post('/api/suggestions/:suggestionId/resolve', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID } = req.body as {
       restaurantId?: string;
     };
@@ -546,6 +707,10 @@ async function startServer() {
   });
 
   app.post('/api/suggestions/simulate', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID, dishName } = req.body as {
       restaurantId?: string;
       dishName?: string;
@@ -580,6 +745,10 @@ async function startServer() {
   });
 
   app.post('/api/feedback/:feedbackId/status', (req, res) => {
+    if (!isOwnerAuthorized(req)) {
+      res.status(401).json({ error: 'No autorizado' });
+      return;
+    }
     const { restaurantId = DEFAULT_RESTAURANT_ID, status } = req.body as {
       restaurantId?: string;
       status: 'NUEVO' | 'REVISADO';

@@ -33,7 +33,18 @@ import {
   WifiOff,
   ShieldAlert,
   Activity,
+  Lock,
+  LogOut,
+  XCircle,
 } from 'lucide-react';
+import {
+  apiUrl,
+  getAppTarget,
+  getCustomerAppPublicUrl,
+  mediaUrl,
+  ownerFetch,
+  setOwnerToken,
+} from '../lib/api';
 import type {
   AiSuggestion,
   ChatBubble,
@@ -51,6 +62,7 @@ interface AdminOwnerPanelProps {
   physicalMenuSources: { file: string; label: string }[];
   onSync: (payload: { tenant: TenantState }) => void;
   onSystemHealthUpdate?: (health: SystemHealthReport) => void;
+  onAuthSuccess?: () => void;
   onOpenCustomerApp: () => void;
 }
 
@@ -75,11 +87,19 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   physicalMenuSources,
   onSync,
   onSystemHealthUpdate,
+  onAuthSuccess,
   onOpenCustomerApp,
 }) => {
   const [activeTab, setActiveTab] = useState<OwnerTab>('IA_PEDIDOS');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<{
+    checked: boolean;
+    pinRequired: boolean;
+    authenticated: boolean;
+  }>({ checked: false, pinRequired: false, authenticated: true });
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
   const [localHealth, setLocalHealth] = useState<SystemHealthReport | null>(
     externalSystemHealth || null,
   );
@@ -148,9 +168,64 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     setQrPaymentDraft({ ...tenant.identity.paymentQrConfig });
   }, [tenant]);
 
+  function handleUnauthorized() {
+    setOwnerToken('');
+    setAuthState({ checked: true, pinRequired: true, authenticated: false });
+    notify('Sesión de dueño expirada o PIN requerido.');
+  }
+
+  async function checkOwnerAuthStatus() {
+    try {
+      const res = await ownerFetch('/api/owner/auth-status', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      setAuthState({
+        checked: true,
+        pinRequired: Boolean(data.pinRequired),
+        authenticated: Boolean(data.authenticated),
+      });
+    } catch {
+      setAuthState((prev) => ({ ...prev, checked: true }));
+    }
+  }
+
+  async function handlePinSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pinInput.trim() || busy) return;
+    setBusy(true);
+    setPinError(null);
+    try {
+      const res = await fetch(apiUrl('/api/owner/auth'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pinInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setPinError(data.error || 'PIN incorrecto.');
+        return;
+      }
+      if (data.token) {
+        setOwnerToken(data.token);
+      }
+      setPinInput('');
+      setAuthState({
+        checked: true,
+        pinRequired: Boolean(data.pinRequired),
+        authenticated: true,
+      });
+      onAuthSuccess?.();
+      notify('Acceso de dueño desbloqueado.');
+    } catch {
+      setPinError('No pudimos validar el PIN con el servidor.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function refreshDeterministicHealth() {
     try {
-      const res = await fetch('/api/system/health', { cache: 'no-store' });
+      const res = await fetch(apiUrl('/api/system/health'), { cache: 'no-store' });
       if (!res.ok) return;
       const report = (await res.json()) as SystemHealthReport;
       setLocalHealth(report);
@@ -163,7 +238,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   async function triggerDeterministicTokenOutage() {
     setBusy(true);
     try {
-      const res = await fetch('/api/system/incidents/simulate', {
+      const res = await ownerFetch('/api/system/incidents/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -175,6 +250,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           suggestedAction: 'Renueva el token de servicio o pulsa "Restaurar Chat Clientes".',
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       const report = (await res.json()) as SystemHealthReport;
       setLocalHealth(report);
       onSystemHealthUpdate?.(report);
@@ -187,7 +266,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   async function restoreDeterministicService(serviceId: string) {
     setBusy(true);
     try {
-      const res = await fetch('/api/system/incidents/restore', {
+      const res = await ownerFetch('/api/system/incidents/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -195,6 +274,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           serviceId,
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       const report = (await res.json()) as SystemHealthReport;
       setLocalHealth(report);
       onSystemHealthUpdate?.(report);
@@ -213,7 +296,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('/api/chat/health', {
+      const res = await fetch(apiUrl('/api/chat/health'), {
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -232,6 +315,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   }
 
   useEffect(() => {
+    checkOwnerAuthStatus();
     checkOwnerChatHealth();
     refreshDeterministicHealth();
     const interval = setInterval(() => {
@@ -252,10 +336,13 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     };
   }, []);
 
-  const customerUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/` : 'https://casonalojana.app/';
+  const customerUrl = getCustomerAppPublicUrl();
   const ownerUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/dueno` : 'https://casonalojana.app/dueno';
+    typeof window !== 'undefined'
+      ? getAppTarget() === 'owner'
+        ? `${window.location.origin}/`
+        : `${window.location.origin}/dueno`
+      : 'https://casonalojana.app/dueno';
 
   function notify(msg: string) {
     setToast(msg);
@@ -265,7 +352,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   async function callAdminTool(toolName: string, input: Record<string, unknown>) {
     setBusy(true);
     try {
-      const res = await fetch('/api/mcp/execute', {
+      const res = await ownerFetch('/api/mcp/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -275,6 +362,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           input,
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return { success: false };
+      }
       const data = await res.json();
       if (data.tenant) onSync({ tenant: data.tenant });
       notify(data.message);
@@ -303,7 +394,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     ]);
 
     try {
-      const res = await fetch('/api/chat/webhook', {
+      const res = await ownerFetch('/api/chat/webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -315,6 +406,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           attachmentType: attach ? attachmentType : undefined,
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -349,17 +444,25 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   }
 
   async function updateOrderStatus(orderId: string, status: Order['status']) {
-    const res = await fetch(`/api/orders/${orderId}/status`, {
+    const res = await ownerFetch(`/api/orders/${orderId}/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ restaurantId: tenant.identity.restaurant_id, status }),
     });
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
     const data = await res.json();
+    if (!res.ok && data.error) {
+      notify(data.error);
+      return;
+    }
     if (data.tenant) onSync({ tenant: data.tenant });
   }
 
   async function markFeedbackReviewed(feedbackId: string) {
-    const res = await fetch(`/api/feedback/${feedbackId}/status`, {
+    const res = await ownerFetch(`/api/feedback/${feedbackId}/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -367,16 +470,24 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
         status: 'REVISADO',
       }),
     });
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
     const data = await res.json();
     if (data.tenant) onSync({ tenant: data.tenant });
   }
 
   async function resolveSuggestion(suggestionId: string) {
-    const res = await fetch(`/api/suggestions/${suggestionId}/resolve`, {
+    const res = await ownerFetch(`/api/suggestions/${suggestionId}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ restaurantId: tenant.identity.restaurant_id }),
     });
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
     const data = await res.json();
     if (data.tenant) onSync({ tenant: data.tenant });
   }
@@ -385,7 +496,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     setBusy(true);
     try {
       if (suggestion.toolName && suggestion.toolInput) {
-        const res = await fetch('/api/mcp/execute', {
+        const res = await ownerFetch('/api/mcp/execute', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -395,6 +506,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
             input: suggestion.toolInput,
           }),
         });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         const execData = await res.json();
         if (execData.tenant) onSync({ tenant: execData.tenant });
         notify(execData.message);
@@ -408,7 +523,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   async function simulateStockAlert(dishName = 'Tamal lojano') {
     setBusy(true);
     try {
-      const res = await fetch('/api/suggestions/simulate', {
+      const res = await ownerFetch('/api/suggestions/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -416,6 +531,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           dishName,
         }),
       });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
       const data = await res.json();
       if (data.tenant) onSync({ tenant: data.tenant });
       notify('Alerta proactiva generada y lista para enviar por WhatsApp.');
@@ -529,9 +648,10 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   ).length;
   const activeSuggestions = (tenant.aiSuggestions || []).filter((s) => !s.resolved);
   const activeOrdersQueue = [...tenant.orders]
-    .filter((o) => o.status !== 'FINALIZADO')
+    .filter((o) => o.status !== 'FINALIZADO' && o.status !== 'CANCELADO')
     .reverse();
   const finalizedOrders = tenant.orders.filter((o) => o.status === 'FINALIZADO');
+  const cancelledOrdersCount = tenant.orders.filter((o) => o.status === 'CANCELADO').length;
   const finalizedTotalAmount = finalizedOrders.reduce((acc, o) => acc + o.total, 0);
   const finalizedTotalUnits = finalizedOrders.reduce(
     (acc, o) => acc + o.items.reduce((s, item) => s + item.quantity, 0),
@@ -541,6 +661,63 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   const filteredDishes = tenant.dishes.filter((d) =>
     d.name.toLowerCase().includes(dishFilter.trim().toLowerCase()),
   );
+
+  if (authState.checked && authState.pinRequired && !authState.authenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F4EFE8] p-6 text-[#3B2314]">
+        <form
+          onSubmit={handlePinSubmit}
+          data-testid="owner-pin-gate"
+          className="w-full max-w-md rounded-2xl border border-[#3B2314]/15 bg-white p-6 shadow-xl"
+        >
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1F5E4B]">
+            <Lock className="h-4 w-4" />
+            Protección Anti-Manipulación
+          </div>
+          <h1 className="mt-2 font-display text-2xl font-bold">
+            Acceso Exclusivo del Dueño · {tenant.identity.siteConfig.heroTitle}
+          </h1>
+          <p className="mt-1 text-xs opacity-75">
+            Ingresa tu PIN de administración (<code>OWNER_ACCESS_PIN</code>) para gestionar precios, pedidos en cola y diseño de la web.
+          </p>
+
+          {pinError && (
+            <div className="mt-3 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {pinError}
+            </div>
+          )}
+
+          <input
+            type="password"
+            required
+            autoFocus
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder="PIN del dueño..."
+            className="mt-4 w-full rounded-xl border border-black/20 px-3.5 py-2.5 text-sm focus:border-[#1F5E4B] focus:outline-none"
+          />
+
+          <div className="mt-4 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpenCustomerApp}
+              className="rounded-xl border border-black/15 px-3.5 py-2 text-xs font-semibold hover:bg-black/5"
+            >
+              Ir a Web del Cliente
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-4 py-2 text-xs font-bold text-white hover:bg-[#174839] disabled:opacity-50"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              Desbloquear Panel
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F4EFE8] text-[#3B2314]">
@@ -557,6 +734,17 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {authState.pinRequired && (
+              <button
+                type="button"
+                onClick={handleUnauthorized}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
+                title="Bloquear sesión de dueño"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Bloquear
+              </button>
+            )}
             <button
               type="button"
               disabled={busy || tenant.snapshots.length === 0}
@@ -1044,7 +1232,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                         }`}
                         title={p.label}
                       >
-                        <img src={p.file} alt={p.label} className="h-12 w-16 object-cover" />
+                        <img src={mediaUrl(p.file)} alt={p.label} className="h-12 w-16 object-cover" />
                       </button>
                     ))}
                   </div>
@@ -1184,6 +1372,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                             <option value="EN_PREPARACION">EN PREPARACIÓN</option>
                             <option value="LISTO">LISTO</option>
                             <option value="FINALIZADO">FINALIZADO</option>
+                            <option value="CANCELADO">ANULADO</option>
                           </select>
                         </div>
 
@@ -1211,19 +1400,31 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                         </ul>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2.5">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-2.5">
                         <div className="text-sm font-bold">
                           Total pedido: ${order.total.toFixed(2)}
                         </div>
-                        <button
-                          type="button"
-                          data-testid={`finalize-order-${order.id}`}
-                          onClick={() => updateOrderStatus(order.id, 'FINALIZADO')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#174839]"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          Finalizado
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`cancel-order-${order.id}`}
+                            onClick={() => updateOrderStatus(order.id, 'CANCELADO')}
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-300 bg-white px-2.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
+                            title="Anular pedido (no suma a caja)"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Anular
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`finalize-order-${order.id}`}
+                            onClick={() => updateOrderStatus(order.id, 'FINALIZADO')}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1F5E4B] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#174839]"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            Finalizado
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1241,6 +1442,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                     <p className="text-xs opacity-75">
                       {finalizedTotalUnits} producto{finalizedTotalUnits === 1 ? '' : 's'} entregado
                       {finalizedTotalUnits === 1 ? '' : 's'} · Suma automática al finalizar cada pedido
+                      {cancelledOrdersCount > 0 ? ` · ${cancelledOrdersCount} anulado${cancelledOrdersCount === 1 ? '' : 's'} (excluidos de caja)` : ''}
                     </p>
                   </div>
                   <div className="text-right">
@@ -1703,7 +1905,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                     className="flex flex-col overflow-hidden rounded-xl border border-black/10 bg-[#FAF6F0]"
                   >
                     <img
-                      src={scan.file}
+                      src={mediaUrl(scan.file)}
                       alt={scan.label}
                       className="h-40 w-full object-cover"
                     />
@@ -1917,7 +2119,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                         className="shrink-0 overflow-hidden rounded-lg border border-black/15"
                         title={p.label}
                       >
-                        <img src={p.file} alt={p.label} className="h-14 w-20 object-cover" />
+                        <img src={mediaUrl(p.file)} alt={p.label} className="h-14 w-20 object-cover" />
                       </button>
                     ))}
                   </div>

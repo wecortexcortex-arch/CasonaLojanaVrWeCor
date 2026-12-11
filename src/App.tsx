@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { HeaderRestaurante } from './components/HeaderRestaurante';
 import { DestacadosHoy } from './components/DestacadosHoy';
@@ -7,8 +7,14 @@ import { ModalDetallePlato } from './components/ModalDetallePlato';
 import { BotonChatFlotante } from './components/BotonChatFlotante';
 import { CartDrawer } from './components/CartDrawer';
 import { FeedbackSection } from './components/FeedbackSection';
-import { AdminOwnerPanel } from './components/AdminOwnerPanel';
 import { AmbienteGalleryModal } from './components/AmbienteGalleryModal';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
+import {
+  getAppTarget,
+  getCustomerAppPublicUrl,
+  ownerFetch,
+  wsUrl,
+} from './lib/api';
 import type {
   DeliveryMode,
   Dish,
@@ -17,14 +23,24 @@ import type {
   TenantState,
 } from './types/restaurant';
 
-function isOwnerRoute(): boolean {
+const AdminOwnerPanel = React.lazy(() =>
+  import('./components/AdminOwnerPanel').then((m) => ({
+    default: m.AdminOwnerPanel,
+  })),
+);
+
+function resolveInitialOwnerMode(): boolean {
+  const target = getAppTarget();
+  if (target === 'owner') return true;
+  if (target === 'customer') return false;
   if (typeof window === 'undefined') return false;
   const p = window.location.pathname.toLowerCase();
   return p.startsWith('/dueno') || p.startsWith('/admin');
 }
 
 export function App() {
-  const [ownerMode, setOwnerMode] = useState<boolean>(() => isOwnerRoute());
+  const appTarget = getAppTarget();
+  const [ownerMode, setOwnerMode] = useState<boolean>(() => resolveInitialOwnerMode());
   const [tenant, setTenant] = useState<TenantState | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthReport | null>(null);
   const [physicalMenuSources, setPhysicalMenuSources] = useState<
@@ -32,6 +48,7 @@ export function App() {
   >([]);
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [cart, setCart] = useState<OrderItem[]>([]);
+  const [wsNonce, setWsNonce] = useState(0);
 
   // If URL includes ?mesa=..., default to MESA; otherwise default to DOMICILIO so remote customers aren't stuck in Mesa 4
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => {
@@ -63,7 +80,9 @@ export function App() {
 
   const fetchInitialTenant = useCallback(async () => {
     try {
-      const res = await fetch('/api/tenant/casona-lojana-001-uuid', { cache: 'no-store' });
+      const res = await ownerFetch('/api/tenant/casona-lojana-001-uuid', {
+        cache: 'no-store',
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (data.tenant) setTenant(data.tenant);
@@ -81,7 +100,7 @@ export function App() {
   }, [fetchInitialTenant]);
 
   useEffect(() => {
-    const handlePop = () => setOwnerMode(isOwnerRoute());
+    const handlePop = () => setOwnerMode(resolveInitialOwnerMode());
     window.addEventListener('popstate', handlePop);
     return () => window.removeEventListener('popstate', handlePop);
   }, []);
@@ -94,8 +113,7 @@ export function App() {
 
     const connect = () => {
       if (closedByCleanup) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws = new WebSocket(wsUrl('/ws', ownerModeRef.current));
 
       ws.onmessage = (event) => {
         try {
@@ -124,7 +142,7 @@ export function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [showToast]);
+  }, [showToast, wsNonce, ownerMode]);
 
   // Immediate refresh + 3-second polling backup when in Owner App so orders never miss the queue
   useEffect(() => {
@@ -135,6 +153,11 @@ export function App() {
   }, [ownerMode, fetchInitialTenant]);
 
   function navigateTo(owner: boolean) {
+    if (appTarget === 'customer' && owner) return;
+    if (appTarget === 'owner' && !owner) {
+      window.location.href = getCustomerAppPublicUrl();
+      return;
+    }
     const nextPath = owner ? '/dueno' : '/';
     window.history.pushState({}, '', nextPath);
     setOwnerMode(owner);
@@ -179,17 +202,34 @@ export function App() {
     );
   }
 
-  // INDEPENDENT OWNER APPLICATION (/dueno or /admin)
+  // INDEPENDENT OWNER APPLICATION (/dueno or standalone VITE_APP_TARGET=owner)
   if (ownerMode) {
     return (
-      <AdminOwnerPanel
-        tenant={tenant}
-        systemHealth={systemHealth}
-        physicalMenuSources={physicalMenuSources}
-        onSync={handleSync}
-        onSystemHealthUpdate={setSystemHealth}
-        onOpenCustomerApp={() => navigateTo(false)}
-      />
+      <AppErrorBoundary scopeLabel="App del Dueño">
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#F4EFE8] text-[#3B2314]">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <RefreshCw className="h-4 w-4 animate-spin text-[#1F5E4B]" />
+                Abriendo Panel del Dueño...
+              </div>
+            </div>
+          }
+        >
+          <AdminOwnerPanel
+            tenant={tenant}
+            systemHealth={systemHealth}
+            physicalMenuSources={physicalMenuSources}
+            onSync={handleSync}
+            onSystemHealthUpdate={setSystemHealth}
+            onAuthSuccess={() => {
+              setWsNonce((n) => n + 1);
+              fetchInitialTenant();
+            }}
+            onOpenCustomerApp={() => navigateTo(false)}
+          />
+        </Suspense>
+      </AppErrorBoundary>
     );
   }
 
@@ -208,108 +248,113 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen pb-24" style={pageBgStyle}>
-      {/* TEMPORARY DEBUG BAR: remove before public launch */}
-      <div className="border-b border-[#3B2314]/15 bg-[#3B2314] px-4 py-2 text-[#FAF6F0]">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="opacity-85">
-            Vista actual: <strong>App del Cliente (Carta QR y Domicilio)</strong>
-          </span>
-          <button
-            type="button"
-            data-testid="debug-go-owner"
-            onClick={() => navigateTo(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#D49A42] px-3 py-1 font-bold text-[#3B2314] shadow-sm transition hover:brightness-105"
+    <AppErrorBoundary scopeLabel="Carta Digital del Cliente">
+      <div className="min-h-screen pb-24" style={pageBgStyle}>
+        {appTarget === 'both' && (
+          <div className="border-b border-[#3B2314]/15 bg-[#3B2314] px-4 py-2 text-[#FAF6F0]">
+            <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="opacity-85">
+                Vista actual: <strong>App del Cliente (Carta QR y Domicilio)</strong>
+              </span>
+              <button
+                type="button"
+                data-testid="debug-go-owner"
+                onClick={() => navigateTo(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#D49A42] px-3 py-1 font-bold text-[#3B2314] shadow-sm transition hover:brightness-105"
+              >
+                Ir a App del Dueño →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {liveToast && (
+          <div
+            className="fixed left-1/2 top-12 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-xl"
+            style={{ backgroundColor: palette.espresso, color: palette.cream }}
           >
-            Debug (temporal): Ir a App del Dueño →
-          </button>
-        </div>
-      </div>
+            {liveToast}
+          </div>
+        )}
 
-      {liveToast && (
-        <div
-          className="fixed left-1/2 top-12 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-semibold shadow-xl"
-          style={{ backgroundColor: palette.espresso, color: palette.cream }}
-        >
-          {liveToast}
-        </div>
-      )}
+        <main className="mx-auto max-w-5xl space-y-7 px-4 pt-5">
+          <HeaderRestaurante
+            identity={tenant.identity}
+            deliveryMode={deliveryMode}
+            tableNumber={tableNumber}
+            onChangeDeliveryMode={setDeliveryMode}
+            onChangeTable={setTableNumber}
+            onOpenAmbiente={() => setGalleryOpen(true)}
+          />
 
-      <main className="mx-auto max-w-5xl space-y-7 px-4 pt-5">
-        <HeaderRestaurante
-          identity={tenant.identity}
+          <DestacadosHoy
+            promo={tenant.promo}
+            dishes={tenant.dishes}
+            palette={palette}
+            featuredTitle={siteConfig.featuredTitle}
+            orderButtonLabel={siteConfig.orderButtonLabel}
+            onSelectDish={setSelectedDish}
+            onQuickAdd={(d) => handleAddToCart(d, 1)}
+          />
+
+          <MenuPorCategorias
+            categories={tenant.categories}
+            dishes={tenant.dishes}
+            palette={palette}
+            menuTitle={siteConfig.menuTitle}
+            orderButtonLabel={siteConfig.orderButtonLabel}
+            onSelectDish={setSelectedDish}
+            onQuickAdd={(d) => handleAddToCart(d, 1)}
+          />
+
+          <FeedbackSection palette={palette} onSubmitted={handleSync} />
+
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 pt-5 text-xs opacity-70">
+            <span>
+              {siteConfig.heroTitle} · {tenant.identity.city}
+            </span>
+            {appTarget === 'both' && (
+              <button
+                type="button"
+                onClick={() => navigateTo(true)}
+                className="underline-offset-2 hover:underline"
+              >
+                Acceso dueño del local
+              </button>
+            )}
+          </footer>
+        </main>
+
+        <CartDrawer
+          items={cart}
+          palette={palette}
           deliveryMode={deliveryMode}
           tableNumber={tableNumber}
           onChangeDeliveryMode={setDeliveryMode}
           onChangeTable={setTableNumber}
-          onOpenAmbiente={() => setGalleryOpen(true)}
+          onRemoveItem={(dishId) =>
+            setCart((prev) => prev.filter((i) => i.dishId !== dishId))
+          }
+          onClearCart={() => setCart([])}
+          onOrderConfirmed={handleSync}
         />
 
-        <DestacadosHoy
-          promo={tenant.promo}
-          dishes={tenant.dishes}
+        <BotonChatFlotante palette={palette} onWebhookSync={handleSync} />
+
+        <ModalDetallePlato
+          dish={selectedDish}
           palette={palette}
-          featuredTitle={siteConfig.featuredTitle}
-          orderButtonLabel={siteConfig.orderButtonLabel}
-          onSelectDish={setSelectedDish}
-          onQuickAdd={(d) => handleAddToCart(d, 1)}
+          onClose={() => setSelectedDish(null)}
+          onAddToCart={(dish, qty, notes) => handleAddToCart(dish, qty, notes)}
         />
 
-        <MenuPorCategorias
-          categories={tenant.categories}
-          dishes={tenant.dishes}
-          palette={palette}
-          menuTitle={siteConfig.menuTitle}
-          orderButtonLabel={siteConfig.orderButtonLabel}
-          onSelectDish={setSelectedDish}
-          onQuickAdd={(d) => handleAddToCart(d, 1)}
+        <AmbienteGalleryModal
+          open={galleryOpen}
+          identity={tenant.identity}
+          onClose={() => setGalleryOpen(false)}
         />
-
-        <FeedbackSection palette={palette} onSubmitted={handleSync} />
-
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 pt-5 text-xs opacity-70">
-          <span>
-            {siteConfig.heroTitle} · {tenant.identity.city}
-          </span>
-          <button
-            type="button"
-            onClick={() => navigateTo(true)}
-            className="underline-offset-2 hover:underline"
-          >
-            Acceso dueño del local
-          </button>
-        </footer>
-      </main>
-
-      <CartDrawer
-        items={cart}
-        palette={palette}
-        deliveryMode={deliveryMode}
-        tableNumber={tableNumber}
-        onChangeDeliveryMode={setDeliveryMode}
-        onChangeTable={setTableNumber}
-        onRemoveItem={(dishId) =>
-          setCart((prev) => prev.filter((i) => i.dishId !== dishId))
-        }
-        onClearCart={() => setCart([])}
-        onOrderConfirmed={handleSync}
-      />
-
-      <BotonChatFlotante palette={palette} onWebhookSync={handleSync} />
-
-      <ModalDetallePlato
-        dish={selectedDish}
-        palette={palette}
-        onClose={() => setSelectedDish(null)}
-        onAddToCart={(dish, qty, notes) => handleAddToCart(dish, qty, notes)}
-      />
-
-      <AmbienteGalleryModal
-        open={galleryOpen}
-        identity={tenant.identity}
-        onClose={() => setGalleryOpen(false)}
-      />
-    </div>
+      </div>
+    </AppErrorBoundary>
   );
 }
 

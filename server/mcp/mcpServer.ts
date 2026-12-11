@@ -46,13 +46,13 @@ export const McpSchemas = {
   }),
   actualizar_precio: z.object({
     dishId: z.string().min(1),
-    newPrice: z.number().positive().max(500),
+    newPrice: z.number().min(0.25, 'El precio mínimo permitido es $0.25').max(500),
     actor: z.string().default('Dueño'),
   }),
   agregar_plato: z.object({
     name: z.string().min(2).max(80),
     description: z.string().min(3).max(260),
-    price: z.number().positive().max(500),
+    price: z.number().min(0.25, 'El precio mínimo permitido es $0.25').max(500),
     categoryId: z.string().min(1),
     photo: z.string().optional(),
     video: z.string().optional(),
@@ -65,7 +65,7 @@ export const McpSchemas = {
     dishId: z.string().min(1),
     name: z.string().min(2).max(80).optional(),
     description: z.string().min(3).max(260).optional(),
-    price: z.number().positive().max(500).optional(),
+    price: z.number().min(0.25, 'El precio mínimo permitido es $0.25').max(500).optional(),
     categoryId: z.string().optional(),
     available: z.boolean().optional(),
     featured: z.boolean().optional(),
@@ -100,7 +100,7 @@ export const McpSchemas = {
   operacion_masiva_categoria: z.object({
     categoryId: z.string().min(1),
     action: z.enum(['PAUSAR', 'ACTIVAR', 'AJUSTAR_PRECIO_PORCENTAJE']),
-    percentDelta: z.number().min(-80).max(200).optional(),
+    percentDelta: z.number().min(-50, 'Descuento máximo masivo permitido: -50%').max(200).optional(),
     actor: z.string().default('Dueño'),
   }),
 
@@ -153,7 +153,7 @@ export const McpSchemas = {
     enabled: z.boolean().optional(),
     bankName: z.string().min(2).max(80).optional(),
     accountType: z.string().min(2).max(60).optional(),
-    accountNumber: z.string().min(4).max(40).optional(),
+    accountNumber: z.string().min(5, 'El número de cuenta debe tener al menos 5 caracteres').max(40).optional(),
     accountHolder: z.string().min(2).max(100).optional(),
     identification: z.string().min(4).max(40).optional(),
     qrPayload: z.string().min(4).max(260).optional(),
@@ -193,7 +193,7 @@ export const McpSchemas = {
         z.object({
           name: z.string().min(2).max(80),
           description: z.string().min(3).max(240),
-          price: z.number().positive(),
+          price: z.number().min(0.25, 'El precio mínimo permitido es $0.25').max(500),
           categoryId: z.string().min(1),
           featured: z.boolean().default(false),
           allergens: z.array(z.string()).default([]),
@@ -266,6 +266,10 @@ const ADMIN_TOOLS = new Set<McpToolName>([
   'restaurar_estado_inicial',
   'reemplazar_menu_completo',
 ]);
+
+export function isAdminTool(toolName: string): boolean {
+  return ADMIN_TOOLS.has(toolName as McpToolName);
+}
 
 function normalizeText(value: string): string {
   return value
@@ -950,15 +954,42 @@ export function executeMcpTool(
 
     case 'registrar_pedido_atomico': {
       const data = parsed.data as z.infer<typeof McpSchemas.registrar_pedido_atomico>;
-      const phoneDigits = data.customerPhone.replace(/\D/g, '');
-      if (phoneDigits.length < 7) {
+      if (/[<>]/.test(data.customerName)) {
         return {
           success: false,
-          message: 'El número de celular es obligatorio y debe tener al menos 7 dígitos.',
+          message: 'El nombre contiene caracteres no permitidos.',
           mutated: false,
         };
       }
-      if (data.deliveryMode === 'DOMICILIO' && (!data.deliveryAddress?.trim() || data.deliveryAddress.trim().length < 5)) {
+      const cleanName = data.customerName.trim();
+      if (cleanName.length < 2 || !/[a-záéíóúñ]/i.test(cleanName)) {
+        return {
+          success: false,
+          message: 'Ingresa un nombre válido del cliente (mínimo 2 letras).',
+          mutated: false,
+        };
+      }
+
+      const phoneDigits = data.customerPhone.replace(/\D/g, '');
+      const isDummyPhone =
+        phoneDigits.length < 7 ||
+        phoneDigits.length > 15 ||
+        /^(\d)\1+$/.test(phoneDigits) ||
+        phoneDigits === '1234567' ||
+        phoneDigits === '0123456' ||
+        phoneDigits === '7654321' ||
+        phoneDigits === '12345678';
+      if (isDummyPhone) {
+        return {
+          success: false,
+          message: 'El número de celular es obligatorio y debe ser un teléfono real válido.',
+          mutated: false,
+        };
+      }
+
+      const cleanAddress = data.deliveryAddress?.replace(/[<>]/g, '').trim();
+      const cleanReference = data.deliveryReference?.replace(/[<>]/g, '').trim();
+      if (data.deliveryMode === 'DOMICILIO' && (!cleanAddress || cleanAddress.length < 5)) {
         return {
           success: false,
           message: 'Por favor ingresa una dirección válida en Loja para el envío a domicilio.',
@@ -972,7 +1003,43 @@ export function executeMcpTool(
           mutated: false,
         };
       }
+
+      const totalUnits = data.items.reduce((s, i) => s + i.quantity, 0);
+      if (totalUnits > 50) {
+        return {
+          success: false,
+          message: 'Para pedidos mayores a 50 unidades contáctanos directamente por teléfono para confirmar stock.',
+          mutated: false,
+        };
+      }
+
+      // Duplicate-order idempotency guard (prevents accidental double-click / double ticket within 8s)
+      const sig = [...data.items]
+        .map((i) => `${i.dishId}:${i.quantity}`)
+        .sort()
+        .join('|');
+      const nowMs = Date.now();
+      const recentDuplicate = tenant.orders.find((o) => {
+        if (o.status === 'CANCELADO') return false;
+        const ageMs = nowMs - new Date(o.createdAt).getTime();
+        if (ageMs < 0 || ageMs > 8000) return false;
+        const oDigits = o.customerPhone.replace(/\D/g, '');
+        const oSig = [...o.items]
+          .map((i) => `${i.dishId}:${i.quantity}`)
+          .sort()
+          .join('|');
+        return oDigits === phoneDigits && o.deliveryMode === data.deliveryMode && oSig === sig;
+      });
+      if (recentDuplicate) {
+        return {
+          success: false,
+          message: `Tu pedido ${recentDuplicate.id} ya fue registrado hace unos segundos. Evitamos duplicarlo en cocina.`,
+          mutated: false,
+        };
+      }
+
       const resolvedItems: Order['items'] = [];
+      let totalCents = 0;
       for (const item of data.items) {
         const dish = tenant.dishes.find((d) => d.id === item.dishId);
         if (!dish) {
@@ -985,17 +1052,26 @@ export function executeMcpTool(
             mutated: false,
           };
         }
+        const unitCents = Math.round(dish.price * 100);
+        totalCents += unitCents * item.quantity;
         resolvedItems.push({
           dishId: dish.id,
           name: dish.name,
-          price: dish.price,
+          price: Number((unitCents / 100).toFixed(2)),
           quantity: item.quantity,
-          notes: item.notes,
+          notes: item.notes?.replace(/[<>]/g, '').trim(),
         });
       }
-      const total = Number(
-        resolvedItems.reduce((sum, i) => sum + i.price * i.quantity, 0).toFixed(2),
-      );
+
+      const total = Number((totalCents / 100).toFixed(2));
+      if (total <= 0 || total > 1500) {
+        return {
+          success: false,
+          message: 'El monto del pedido excede el límite automático de seguridad ($1,500). Confírmalo directo en caja.',
+          mutated: false,
+        };
+      }
+
       const existingIds = new Set(tenant.orders.map((o) => o.id));
       let generatedId = `PED-${String(tenant.orders.length + 1001)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
       while (existingIds.has(generatedId)) {
@@ -1006,12 +1082,10 @@ export function executeMcpTool(
         restaurant_id: tenant.identity.restaurant_id,
         deliveryMode: data.deliveryMode,
         tableNumber: data.deliveryMode === 'MESA' ? data.tableNumber : undefined,
-        deliveryAddress: data.deliveryMode === 'DOMICILIO' ? data.deliveryAddress?.trim() : undefined,
+        deliveryAddress: data.deliveryMode === 'DOMICILIO' ? cleanAddress : undefined,
         deliveryReference:
-          data.deliveryMode === 'DOMICILIO' && data.deliveryReference?.trim()
-            ? data.deliveryReference.trim()
-            : undefined,
-        customerName: data.customerName.trim(),
+          data.deliveryMode === 'DOMICILIO' && cleanReference ? cleanReference : undefined,
+        customerName: cleanName,
         customerPhone: data.customerPhone.trim(),
         paymentMethod: data.paymentMethod || 'CONTRA_ENTREGA_O_CAJA',
         channel: data.channel,
@@ -1025,7 +1099,7 @@ export function executeMcpTool(
       // Proactive AI monitoring: alert owner if high demand on any item
       for (const ordered of resolvedItems) {
         const totalOrderedUnits = tenant.orders
-          .filter((o) => o.status !== 'FINALIZADO')
+          .filter((o) => o.status !== 'FINALIZADO' && o.status !== 'CANCELADO')
           .flatMap((o) => o.items)
           .filter((i) => i.dishId === ordered.dishId)
           .reduce((sum, i) => sum + i.quantity, 0);
@@ -2108,6 +2182,7 @@ export function readMcpResource(restaurantId: string, uri: string) {
 export function handleMcpJsonRpc(
   restaurantId: string,
   rpcBody: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> },
+  options: { allowAdmin?: boolean } = { allowAdmin: true },
 ): { response: Record<string, unknown>; mutated: boolean; reason?: string } {
   const id = rpcBody.id ?? null;
   const method = rpcBody.method || '';
@@ -2140,6 +2215,19 @@ export function handleMcpJsonRpc(
 
   if (method === 'resources/read') {
     const uri = String(params.uri || 'casona://page/full-state');
+    if (
+      !options.allowAdmin &&
+      (uri === 'casona://page/full-state' || uri === 'casona://orders/queue')
+    ) {
+      return {
+        mutated: false,
+        response: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32001, message: 'No autorizado para leer pedidos privados sin token de dueño.' },
+        },
+      };
+    }
     const res = readMcpResource(restaurantId, uri);
     if (!res) {
       return {
@@ -2176,14 +2264,25 @@ export function handleMcpJsonRpc(
   if (method === 'tools/call') {
     const toolName = String(params.name || '') as McpToolName;
     const args = (params.arguments as Record<string, unknown>) || {};
-    const role = (params.role as Role) || 'ADMIN';
+    const requestedRole = (params.role as Role) || 'ADMIN';
     if (!toolName || !(toolName in McpSchemas)) {
       return {
         mutated: false,
         response: { jsonrpc: '2.0', id, error: { code: -32602, message: `Herramienta desconocida: ${toolName}` } },
       };
     }
-    const exec = executeMcpTool(restaurantId, role, toolName, args);
+    if (!options.allowAdmin && (requestedRole === 'ADMIN' || ADMIN_TOOLS.has(toolName))) {
+      return {
+        mutated: false,
+        response: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32001, message: 'No autorizado: se requiere token del dueño para ejecutar herramientas ADMIN.' },
+        },
+      };
+    }
+    const effectiveRole: Role = options.allowAdmin ? requestedRole : 'COMENSAL';
+    const exec = executeMcpTool(restaurantId, effectiveRole, toolName, args);
     return {
       mutated: exec.mutated,
       reason: exec.message,
