@@ -36,13 +36,17 @@ import {
   Lock,
   LogOut,
   XCircle,
+  Link2,
 } from 'lucide-react';
 import {
   apiUrl,
+  getApiBaseOverride,
   getAppTarget,
+  getConnectedBackendLabel,
   getCustomerAppPublicUrl,
   mediaUrl,
   ownerFetch,
+  setApiBaseOverride,
   setOwnerToken,
 } from '../lib/api';
 import type {
@@ -59,10 +63,12 @@ import type {
 interface AdminOwnerPanelProps {
   tenant: TenantState;
   systemHealth?: SystemHealthReport | null;
+  ownerAuthorized?: boolean;
   physicalMenuSources: { file: string; label: string }[];
   onSync: (payload: { tenant: TenantState }) => void;
   onSystemHealthUpdate?: (health: SystemHealthReport) => void;
   onAuthSuccess?: () => void;
+  onConnectionChanged?: () => void;
   onOpenCustomerApp: () => void;
 }
 
@@ -84,15 +90,19 @@ const OWNER_QUICK_COMMANDS = [
 export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   tenant,
   systemHealth: externalSystemHealth,
+  ownerAuthorized = true,
   physicalMenuSources,
   onSync,
   onSystemHealthUpdate,
   onAuthSuccess,
+  onConnectionChanged,
   onOpenCustomerApp,
 }) => {
   const [activeTab, setActiveTab] = useState<OwnerTab>('IA_PEDIDOS');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showServerConnect, setShowServerConnect] = useState(false);
+  const [serverUrlDraft, setServerUrlDraft] = useState(() => getApiBaseOverride() || '');
   const [authState, setAuthState] = useState<{
     checked: boolean;
     pinRequired: boolean;
@@ -167,6 +177,13 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     setPromoDraft({ ...tenant.promo });
     setQrPaymentDraft({ ...tenant.identity.paymentQrConfig });
   }, [tenant]);
+
+  useEffect(() => {
+    if (authState.checked && authState.pinRequired && !ownerAuthorized) {
+      setOwnerToken('');
+      setAuthState((prev) => ({ ...prev, authenticated: false }));
+    }
+  }, [ownerAuthorized, authState.checked, authState.pinRequired]);
 
   function handleUnauthorized() {
     setOwnerToken('');
@@ -319,10 +336,12 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     checkOwnerChatHealth();
     refreshDeterministicHealth();
     const interval = setInterval(() => {
+      checkOwnerAuthStatus();
       checkOwnerChatHealth();
       refreshDeterministicHealth();
     }, 5000);
     const onOnline = () => {
+      checkOwnerAuthStatus();
       checkOwnerChatHealth();
       refreshDeterministicHealth();
     };
@@ -725,8 +744,11 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
       <header className="border-b border-[#3B2314]/15 bg-[#3B2314] text-[#FAF6F0] print:hidden">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#D49A42]">
-              Panel Independiente del Dueño
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#D49A42]">
+              <span>Panel Independiente del Dueño</span>
+              <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] font-normal normal-case text-[#FAF6F0]/85">
+                Servidor Cliente: {getConnectedBackendLabel()}
+              </span>
             </div>
             <h1 className="font-display text-2xl font-bold">
               {tenant.identity.siteConfig.heroTitle} · Administración
@@ -734,6 +756,16 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="toggle-server-connect"
+              onClick={() => setShowServerConnect((s) => !s)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
+              title="Conectar este panel a la URL de la App del Cliente"
+            >
+              <Link2 className="h-3.5 w-3.5 text-[#D49A42]" />
+              Enlazar App Cliente
+            </button>
             {authState.pinRequired && (
               <button
                 type="button"
@@ -765,6 +797,59 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
             </button>
           </div>
         </div>
+
+        {showServerConnect && (
+          <div className="border-t border-white/10 bg-[#2A180E] px-4 py-2.5 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setApiBaseOverride(serverUrlDraft);
+                setOwnerToken('');
+                setShowServerConnect(false);
+                checkOwnerAuthStatus();
+                checkOwnerChatHealth();
+                refreshDeterministicHealth();
+                onConnectionChanged?.();
+                notify(
+                  serverUrlDraft.trim()
+                    ? `Conectado al servidor cliente: ${serverUrlDraft.trim()}`
+                    : 'Restaurado a servidor local por defecto.',
+                );
+              }}
+              className="mx-auto flex max-w-7xl flex-wrap items-center gap-2"
+            >
+              <span className="font-semibold text-[#D49A42]">
+                URL de la App del Cliente (para recibir sus pedidos en vivo):
+              </span>
+              <input
+                type="url"
+                value={serverUrlDraft}
+                onChange={(e) => setServerUrlDraft(e.target.value)}
+                placeholder="https://casona-lojana-cliente.onrender.com"
+                className="min-w-[260px] flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs text-white placeholder:text-white/50 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-[#1F5E4B] px-3 py-1.5 font-bold text-white hover:bg-[#174839]"
+              >
+                Conectar en vivo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setServerUrlDraft('');
+                  setApiBaseOverride('');
+                  setShowServerConnect(false);
+                  onConnectionChanged?.();
+                  notify('Restaurado al servidor actual.');
+                }}
+                className="rounded-lg bg-white/10 px-2.5 py-1.5 text-white/80 hover:bg-white/20"
+              >
+                Usar actual
+              </button>
+            </form>
+          </div>
+        )}
 
         <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
           {(

@@ -13,6 +13,7 @@ import {
   handleMcpJsonRpc,
   isAdminTool,
   isValidRepoMedia,
+  persistTenantState,
   processChatWebhook,
   readMcpResource,
   type McpToolName,
@@ -31,6 +32,7 @@ const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
 
 const ownerSessionTokens = new Set<string>();
 const wsIsAdminClient = new WeakMap<WebSocket, boolean>();
+const OWNER_TOKEN_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -43,11 +45,34 @@ function getConfiguredOwnerPin(): string {
   return (process.env.OWNER_ACCESS_PIN || process.env.OWNER_ADMIN_KEY || '').trim();
 }
 
+function issueSignedOwnerToken(secret: string): string {
+  const ts = Date.now().toString(36);
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const payload = `v1.${ts}.${nonce}`;
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+function verifySignedOwnerToken(token: string, secret: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return false;
+  const [, tsB36, nonce, providedSig] = parts;
+  if (!tsB36 || !nonce || !providedSig) return false;
+  const issuedAt = parseInt(tsB36, 36);
+  if (!Number.isFinite(issuedAt) || Date.now() - issuedAt > OWNER_TOKEN_MAX_AGE_MS) {
+    return false;
+  }
+  const payload = `v1.${tsB36}.${nonce}`;
+  const expectedSig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  return timingSafeEqualStr(providedSig, expectedSig);
+}
+
 function isTokenValidForOwner(token: string | undefined): boolean {
   const configuredPin = getConfiguredOwnerPin();
   if (!configuredPin) return true;
   if (!token) return false;
   if (ownerSessionTokens.has(token)) return true;
+  if (verifySignedOwnerToken(token, configuredPin)) return true;
   return timingSafeEqualStr(token, configuredPin);
 }
 
@@ -181,6 +206,7 @@ async function startServer() {
       type: 'TENANT_UPDATED',
       restaurantId,
       reason,
+      ownerAuthorized: true,
       tenant,
       pageMemory,
       systemHealth,
@@ -189,6 +215,7 @@ async function startServer() {
       type: 'TENANT_UPDATED',
       restaurantId,
       reason,
+      ownerAuthorized: false,
       tenant: sanitizeTenantForPublic(tenant),
       pageMemory,
       systemHealth,
@@ -225,6 +252,7 @@ async function startServer() {
       JSON.stringify({
         type: 'TENANT_SNAPSHOT',
         restaurantId: DEFAULT_RESTAURANT_ID,
+        ownerAuthorized: isAdmin,
         tenant: isAdmin ? tenant : sanitizeTenantForPublic(tenant),
         pageMemory: getPageMemory(DEFAULT_RESTAURANT_ID),
         systemHealth: evaluateSystemHealth(DEFAULT_RESTAURANT_ID, tenant),
@@ -274,7 +302,7 @@ async function startServer() {
       res.status(401).json({ ok: false, error: 'PIN de dueño incorrecto.' });
       return;
     }
-    const token = crypto.randomBytes(24).toString('hex');
+    const token = issueSignedOwnerToken(configuredPin);
     ownerSessionTokens.add(token);
     res.json({ ok: true, token, pinRequired: true });
   });
@@ -363,6 +391,8 @@ async function startServer() {
     const tenant = getTenant(restaurantId);
     const authorized = isOwnerAuthorized(req);
     res.json({
+      ownerAuthorized: authorized,
+      pinRequired: Boolean(getConfiguredOwnerPin()),
       tenant: authorized ? tenant : sanitizeTenantForPublic(tenant),
       pageMemory: getPageMemory(restaurantId),
       systemHealth: evaluateSystemHealth(restaurantId, tenant),
@@ -683,6 +713,7 @@ async function startServer() {
     if (status === 'FINALIZADO' && !order.finalizedAt) {
       order.finalizedAt = new Date().toISOString();
     }
+    persistTenantState(restaurantId);
     broadcastTenantUpdate(restaurantId, `Pedido ${order.id} → ${status}`);
     res.json({ ok: true, order, tenant });
   });
@@ -702,6 +733,7 @@ async function startServer() {
       return;
     }
     sug.resolved = true;
+    persistTenantState(restaurantId);
     broadcastTenantUpdate(restaurantId, `Alerta IA atendida: ${sug.title}`);
     res.json({ ok: true, suggestion: sug, tenant });
   });
@@ -740,6 +772,7 @@ async function startServer() {
     };
 
     tenant.aiSuggestions.unshift(suggestion);
+    persistTenantState(restaurantId);
     broadcastTenantUpdate(restaurantId, suggestion.title);
     res.json({ ok: true, suggestion, tenant });
   });
@@ -760,6 +793,7 @@ async function startServer() {
       return;
     }
     fb.status = status;
+    persistTenantState(restaurantId);
     broadcastTenantUpdate(restaurantId, `Feedback ${fb.id} marcado como ${status}`);
     res.json({ ok: true, feedback: fb, tenant });
   });

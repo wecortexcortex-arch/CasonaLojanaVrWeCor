@@ -49,6 +49,7 @@ export function App() {
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [wsNonce, setWsNonce] = useState(0);
+  const [ownerAuthorized, setOwnerAuthorized] = useState<boolean>(true);
 
   // If URL includes ?mesa=..., default to MESA; otherwise default to DOMICILIO so remote customers aren't stuck in Mesa 4
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => {
@@ -85,6 +86,9 @@ export function App() {
       });
       if (!res.ok) return;
       const data = await res.json();
+      if (typeof data.ownerAuthorized === 'boolean') {
+        setOwnerAuthorized(data.ownerAuthorized);
+      }
       if (data.tenant) setTenant(data.tenant);
       if (data.systemHealth) setSystemHealth(data.systemHealth);
       if (data.physicalMenuSources) {
@@ -118,6 +122,9 @@ export function App() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
+          if (typeof msg.ownerAuthorized === 'boolean') {
+            setOwnerAuthorized(msg.ownerAuthorized);
+          }
           if (msg.tenant) setTenant(msg.tenant);
           if (msg.systemHealth) setSystemHealth(msg.systemHealth);
           if (msg.type === 'TENANT_UPDATED' && msg.reason && !ownerModeRef.current) {
@@ -219,10 +226,16 @@ export function App() {
           <AdminOwnerPanel
             tenant={tenant}
             systemHealth={systemHealth}
+            ownerAuthorized={ownerAuthorized}
             physicalMenuSources={physicalMenuSources}
             onSync={handleSync}
             onSystemHealthUpdate={setSystemHealth}
             onAuthSuccess={() => {
+              setOwnerAuthorized(true);
+              setWsNonce((n) => n + 1);
+              fetchInitialTenant();
+            }}
+            onConnectionChanged={() => {
               setWsNonce((n) => n + 1);
               fetchInitialTenant();
             }}

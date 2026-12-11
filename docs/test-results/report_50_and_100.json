@@ -1,0 +1,1217 @@
+{
+  "generatedAt": "2026-12-11T19:39:23.661Z",
+  "part1_nonAiOrders": {
+    "total": 50,
+    "passed": 50,
+    "failed": 0
+  },
+  "part2_complexMcpAndChatbot": {
+    "total": 100,
+    "passed": 100,
+    "failed": 0
+  },
+  "part1Results": [
+    {
+      "id": 1,
+      "mode": "DOMICILIO",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1001-L4Q",
+      "total": 3.75
+    },
+    {
+      "id": 2,
+      "mode": "MESA",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1002-ZP1",
+      "total": 2.5
+    },
+    {
+      "id": 3,
+      "mode": "DOMICILIO",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1003-XCJ",
+      "total": 8.5
+    },
+    {
+      "id": 4,
+      "mode": "MESA",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1004-BYA",
+      "total": 3.75
+    },
+    {
+      "id": 5,
+      "mode": "DOMICILIO",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1005-99I",
+      "total": 3.5
+    },
+    {
+      "id": 6,
+      "mode": "MESA",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1006-WU6",
+      "total": 3
+    },
+    {
+      "id": 7,
+      "mode": "DOMICILIO",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1007-SIF",
+      "total": 3.75
+    },
+    {
+      "id": 8,
+      "mode": "MESA",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1008-VBV",
+      "total": 2.5
+    },
+    {
+      "id": 9,
+      "mode": "DOMICILIO",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1009-VX2",
+      "total": 8.5
+    },
+    {
+      "id": 10,
+      "mode": "MESA",
+      "channel": "UI CartDrawer (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1010-NX4",
+      "total": 3.75
+    },
+    {
+      "id": 11,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1011-VQ9",
+      "total": 8.49
+    },
+    {
+      "id": 12,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1012-URF",
+      "total": 9.75
+    },
+    {
+      "id": 13,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1013-ENF",
+      "total": 6
+    },
+    {
+      "id": 14,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1014-EI0",
+      "total": 7
+    },
+    {
+      "id": 15,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1015-PG9",
+      "total": 13.25
+    },
+    {
+      "id": 16,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1016-TQY",
+      "total": 18
+    },
+    {
+      "id": 17,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1017-1YZ",
+      "total": 14
+    },
+    {
+      "id": 18,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1018-N97",
+      "total": 10.75
+    },
+    {
+      "id": 19,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1019-YCZ",
+      "total": 10.73
+    },
+    {
+      "id": 20,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1020-W6D",
+      "total": 38.5
+    },
+    {
+      "id": 21,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1021-0PC",
+      "total": 6.5
+    },
+    {
+      "id": 22,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1022-9AS",
+      "total": 8.5
+    },
+    {
+      "id": 23,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1023-8GE",
+      "total": 11.75
+    },
+    {
+      "id": 24,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1024-FQU",
+      "total": 9.25
+    },
+    {
+      "id": 25,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1025-TGL",
+      "total": 8
+    },
+    {
+      "id": 26,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1026-8W4",
+      "total": 27
+    },
+    {
+      "id": 27,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1027-DUC",
+      "total": 6
+    },
+    {
+      "id": 28,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1028-EEO",
+      "total": 14.5
+    },
+    {
+      "id": 29,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1029-349",
+      "total": 25.5
+    },
+    {
+      "id": 30,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1030-O75",
+      "total": 12
+    },
+    {
+      "id": 31,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1031-ZSQ",
+      "total": 20.25
+    },
+    {
+      "id": 32,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1032-CZT",
+      "total": 10.25
+    },
+    {
+      "id": 33,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1033-8JN",
+      "total": 6.75
+    },
+    {
+      "id": 34,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1034-327",
+      "total": 5.5
+    },
+    {
+      "id": 35,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1035-VNE",
+      "total": 24.75
+    },
+    {
+      "id": 36,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1036-1GN",
+      "total": 26.5
+    },
+    {
+      "id": 37,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1037-103",
+      "total": 9
+    },
+    {
+      "id": 38,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1038-5NX",
+      "total": 12
+    },
+    {
+      "id": 39,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1039-I3X",
+      "total": 6
+    },
+    {
+      "id": 40,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1040-VEY",
+      "total": 21
+    },
+    {
+      "id": 41,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1041-QJZ",
+      "total": 14.49
+    },
+    {
+      "id": 42,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1042-49Q",
+      "total": 8
+    },
+    {
+      "id": 43,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1043-CLN",
+      "total": 9.75
+    },
+    {
+      "id": 44,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1044-7LQ",
+      "total": 7.5
+    },
+    {
+      "id": 45,
+      "mode": "MESA",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1045-89D",
+      "total": 4.75
+    },
+    {
+      "id": 46,
+      "mode": "DOMICILIO",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1046-XXK",
+      "total": 20.5
+    },
+    {
+      "id": 47,
+      "mode": "MESA",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1047-XXX",
+      "total": 24.75
+    },
+    {
+      "id": 48,
+      "mode": "DOMICILIO",
+      "channel": "QR Web API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1048-9PC",
+      "total": 12
+    },
+    {
+      "id": 49,
+      "mode": "MESA",
+      "channel": "WhatsApp API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1049-SL9",
+      "total": 15
+    },
+    {
+      "id": 50,
+      "mode": "DOMICILIO",
+      "channel": "Telegram Bot API (Sin IA)",
+      "passed": true,
+      "orderId": "PED-1050-NWV",
+      "total": 17.75
+    }
+  ],
+  "part2Results": [
+    {
+      "id": 1,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Se acabó el tamal lojano por hoy",
+      "passed": true,
+      "detail": "\"Tamal lojano\" marcado como agotado."
+    },
+    {
+      "id": 2,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Activa el tamal lojano",
+      "passed": true,
+      "detail": "\"Tamal lojano\" volvió a estar disponible."
+    },
+    {
+      "id": 3,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Pausa la humita lojana",
+      "passed": true,
+      "detail": "\"Humita lojana\" marcado como agotado."
+    },
+    {
+      "id": 4,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Volvió la humita lojana",
+      "passed": true,
+      "detail": "\"Humita lojana\" volvió a estar disponible."
+    },
+    {
+      "id": 5,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Pon el cappuccino a $2.95",
+      "passed": true,
+      "detail": "Precio de \"Cappuccino\" actualizado a $2.95."
+    },
+    {
+      "id": 6,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Sube el tigrillo a $3.50",
+      "passed": true,
+      "detail": "Precio de \"Tigrillo\" actualizado a $3.50."
+    },
+    {
+      "id": 7,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Baja el quimbolito a $1.60",
+      "passed": true,
+      "detail": "Precio de \"Quimbolito\" actualizado a $1.60."
+    },
+    {
+      "id": 8,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Se agotó el bolón salvaje",
+      "passed": true,
+      "detail": "\"Bolón salvaje\" marcado como agotado."
+    },
+    {
+      "id": 9,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Habilita el bolón salvaje",
+      "passed": true,
+      "detail": "\"Bolón salvaje\" volvió a estar disponible."
+    },
+    {
+      "id": 10,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Cambia el color botones a vino",
+      "passed": true,
+      "detail": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 11,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Restaura colores originales",
+      "passed": true,
+      "detail": "Página y carta restauradas al diseño y menú original de CASONA LOJAN@."
+    },
+    {
+      "id": 12,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Qué platos están agotados",
+      "passed": true,
+      "detail": "Todos los platos de la carta están activos y disponibles."
+    },
+    {
+      "id": 13,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Resumen del menú actual",
+      "passed": true,
+      "detail": "Resumen en vivo: 6 categorías, 61 platos (61 disponibles), 0 pedidos y 1 calificaciones/quejas."
+    },
+    {
+      "id": 14,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Cuántos pedidos hay pendientes",
+      "passed": true,
+      "detail": "No hay pedidos pendientes en la cola en este momento."
+    },
+    {
+      "id": 15,
+      "level": "Nivel 1 · Básico",
+      "type": "OWNER",
+      "prompt": "Cuál es la misión y visión",
+      "passed": true,
+      "detail": "Identidad de CASONA LOJAN@:\n• Negocio: Cafetería de especialidad (#rutadelcafé), desayunos artesanales y restaurante de cocina tradicional l"
+    },
+    {
+      "id": 16,
+      "level": "Nivel 1 · Básico",
+      "type": "COMENSAL",
+      "prompt": "Hola",
+      "passed": true,
+      "detail": "¡Hola! Bienvenido a **CASONA LOJAN@** (1era parada de la #rutadelcafé de especialidad lojano). Estoy listo para asesorarte sobre nuestra car"
+    },
+    {
+      "id": 17,
+      "level": "Nivel 1 · Básico",
+      "type": "COMENSAL",
+      "prompt": "¿Qué recomiendan hoy?",
+      "passed": true,
+      "detail": "Hoy en **CASONA LOJAN@** te recomendamos:\n• Desayuno Catalina ($3.75): Huevos revueltos con jamón de pierna y tocino, pan lojano, jugo de fr"
+    },
+    {
+      "id": 18,
+      "level": "Nivel 1 · Básico",
+      "type": "COMENSAL",
+      "prompt": "¿Cuál es su horario?",
+      "passed": true,
+      "detail": "Horarios de **CASONA LOJAN@**:\n• Desayunos: 07:30 – 10:30\n• Cafetería: 07:30 – 18:00\n• Cocina completa: 07:30 – 21:30"
+    },
+    {
+      "id": 19,
+      "level": "Nivel 1 · Básico",
+      "type": "COMENSAL",
+      "prompt": "¿Dónde quedan?",
+      "passed": true,
+      "detail": "Estamos en Centro Histórico de Loja · Casona Patrimonial 156-29 (Loja, Ecuador)."
+    },
+    {
+      "id": 20,
+      "level": "Nivel 1 · Básico",
+      "type": "COMENSAL",
+      "prompt": "¿Hacen envíos a domicilio?",
+      "passed": true,
+      "detail": "¡Sí realizamos envíos a domicilio en Loja! Puedes pedir directo por aquí diciéndome qué plato deseas (ej. \"Dame 1 Tamal lojano\") o usar el c"
+    },
+    {
+      "id": 21,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Agrega plato Seco de Chivo Lojano $7,50 en categoría Sabor Tradicional",
+      "passed": true,
+      "detail": "Plato \"Seco de Chivo Lojano\" ($7.50) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 22,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Sube 10% al café espresso",
+      "passed": true,
+      "detail": "Precio de \"Café espresso\" actualizado a $2.48."
+    },
+    {
+      "id": 23,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Aplica 20% de descuento al tiramisu emporio lojano",
+      "passed": true,
+      "detail": "Precio de \"Tiramisu emporio lojano\" actualizado a $2.80."
+    },
+    {
+      "id": 24,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Destaca el plato Tigrillo",
+      "passed": true,
+      "detail": "Plato \"Tigrillo\" actualizado ($3.00)."
+    },
+    {
+      "id": 25,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Quita de destacados a Tigrillo",
+      "passed": true,
+      "detail": "Plato \"Tigrillo\" actualizado ($3.00)."
+    },
+    {
+      "id": 26,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Agrega categoría Brunch Lojano",
+      "passed": true,
+      "detail": "Categoría \"Brunch Lojano\" creada."
+    },
+    {
+      "id": 27,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Mueve el plato Seco de Chivo Lojano a Brunch Lojano",
+      "passed": true,
+      "detail": "Plato \"Seco de Chivo Lojano\" actualizado ($7.50)."
+    },
+    {
+      "id": 28,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Renombra el plato Seco de Chivo Lojano a Seco Especial Lojano",
+      "passed": true,
+      "detail": "Plato \"Seco Especial Lojano\" actualizado ($7.50)."
+    },
+    {
+      "id": 29,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Cambia la descripción de Seco Especial Lojano a: Estofado lento en chicha de jora",
+      "passed": true,
+      "detail": "Plato \"Seco Especial Lojano\" actualizado ($7.50)."
+    },
+    {
+      "id": 30,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Agrega plato Mollete Artesanal $2.40 /media/Ambiente1.png",
+      "passed": true,
+      "detail": "Plato \"Mollete Artesanal\" ($2.40) publicado en Sabor Tradicional de Loja."
+    },
+    {
+      "id": 31,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Pausa toda la categoría Buenos Momentos",
+      "passed": true,
+      "detail": "10 platos de \"Buenos Momentos\" marcados como agotados."
+    },
+    {
+      "id": 32,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Activa toda la categoría Buenos Momentos",
+      "passed": true,
+      "detail": "10 platos de \"Buenos Momentos\" activados."
+    },
+    {
+      "id": 33,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Aplica 10% de descuento a la categoría Postres Artesanales",
+      "passed": true,
+      "detail": "Precios de 3 platos en \"Postres Artesanales\" ajustados (-10%)."
+    },
+    {
+      "id": 34,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Sube 10% a la categoría Postres Artesanales",
+      "passed": true,
+      "detail": "Precios de 3 platos en \"Postres Artesanales\" ajustados (+10%)."
+    },
+    {
+      "id": 35,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Elimina categoría Brunch Lojano",
+      "passed": true,
+      "detail": "Categoría \"Brunch Lojano\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 36,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Pon promoción del día: Combo Tarde Café $4.50 | Incluye humita + café pasado",
+      "passed": true,
+      "detail": "Promoción actualizada: \"Combo Tarde Café $4.50\"."
+    },
+    {
+      "id": 37,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Cambia el fondo de portada al patio central",
+      "passed": true,
+      "detail": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 38,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Cambia el eslogan a: Sabores de altura desde 2012",
+      "passed": true,
+      "detail": "Textos de la página web actualizados."
+    },
+    {
+      "id": 39,
+      "level": "Nivel 2 · Intermedio",
+      "type": "OWNER",
+      "prompt": "Deshacer 1 cambio",
+      "passed": true,
+      "detail": "Revertido (1 paso): \"Actualizar textos de la página\"."
+    },
+    {
+      "id": 40,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "Qué opciones vegetarianas o sin gluten tienen",
+      "passed": true,
+      "detail": "Tenemos 48 opciones sin gluten disponibles, por ejemplo:\n• Mollete Artesanal ($2.40)\n• Seco Especial Lojano ($7.50)\n• Desayuno Emporio Lojan"
+    },
+    {
+      "id": 41,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "¿Puedo pagar con código QR o transferencia?",
+      "passed": true,
+      "detail": "💳 Puedes pagar en **efectivo** (en caja o al recibir) o mediante **Pago con QR / Transferencia** a nuestra cuenta:\n• **Banco de Loja · DeUn"
+    },
+    {
+      "id": 42,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "Quiero 2 Tamal lojano",
+      "passed": true,
+      "detail": "¡Casi listo! Tengo anotada tu entrega a domicilio en **Quiero 2 Tamal lojano** a nombre de **Lojano**.\nSolo falta tu **número de celular** ("
+    },
+    {
+      "id": 43,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "A domicilio en Av. Gran Colombia y Bolívar, soy Andrea Gómez 0981112233",
+      "passed": true,
+      "detail": "✅ **¡Pedido PED-1001-JIY aceptado y enviado a cocina!**\n• 2× Tamal lojano ($3.00)\nTotal: $3.00\n📍 Entrega: A domicilio (Quiero 2 Tamal lojan"
+    },
+    {
+      "id": 44,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "Voy a pagar con QR",
+      "passed": true,
+      "detail": "💳 ¡Excelente! Marcamos tu pedido **PED-1001-JIY** como **Pago con QR**. Escanea el QR que te enviamos arriba (**Banco de Loja · DeUna** · C"
+    },
+    {
+      "id": 45,
+      "level": "Nivel 2 · Intermedio",
+      "type": "COMENSAL",
+      "prompt": "¿Qué platos tienes hasta las 10:30 am?",
+      "passed": true,
+      "detail": "Nuestro horario de desayunos es **07:30 – 10:30**. Hasta esa hora tenemos **10 platos disponibles**:\n• **Seco Especial Lojano** ($7.50) [Nue"
+    },
+    {
+      "id": 46,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Pausa el Repe Lojano; sube la Fritada Lojana a $9.25",
+      "passed": true,
+      "detail": "\"Repe Lojano\" marcado como agotado. | Precio de \"Fritada Lojana\" actualizado a $9.25."
+    },
+    {
+      "id": 47,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Activa el Repe Lojano y también baja la Fritada Lojana a $8.50",
+      "passed": true,
+      "detail": "\"Repe Lojano\" volvió a estar disponible. | Precio de \"Fritada Lojana\" actualizado a $8.50."
+    },
+    {
+      "id": 48,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Cambia el color botones a azul, cambia el color cabecera a negro, cambia el color promo a dorado",
+      "passed": true,
+      "detail": "Colores de la página actualizados en tiempo real. | Colores de la página actualizados en tiempo real. | Colores de la página actualizados en"
+    },
+    {
+      "id": 49,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Restaura colores originales",
+      "passed": true,
+      "detail": "Página y carta restauradas al diseño y menú original de CASONA LOJAN@."
+    },
+    {
+      "id": 50,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Es otro día: cambia todo el menú a Domingo Lojano",
+      "passed": true,
+      "detail": "Todo el menú del cliente fue reemplazado (4 categorías, 9 platos nuevos bajo \"Menú Especial de Domingo\")."
+    },
+    {
+      "id": 51,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Es otro día: cambia todo el menú a Menú Ejecutivo",
+      "passed": true,
+      "detail": "Todo el menú del cliente fue reemplazado (3 categorías, 5 platos nuevos bajo \"Menú Ejecutivo del Día\")."
+    },
+    {
+      "id": 52,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Es otro día: cambia todo el menú a Tarde de Café",
+      "passed": true,
+      "detail": "Todo el menú del cliente fue reemplazado (3 categorías, 5 platos nuevos bajo \"Menú Tarde de Café & Repostería\")."
+    },
+    {
+      "id": 53,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Deshacer 3 cambios",
+      "passed": true,
+      "detail": "Revertido (3 pasos): \"Cambio total del menú (DOMINGO_LOJANO)\"."
+    },
+    {
+      "id": 54,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Pon video de fondo de portada https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+      "passed": true,
+      "detail": "Fondo de portada actualizado (video)."
+    },
+    {
+      "id": 55,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Cambia el fondo de portada al patio central",
+      "passed": true,
+      "detail": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 56,
+      "level": "Nivel 3 · Complejo",
+      "type": "RPC",
+      "prompt": "initialize",
+      "passed": true,
+      "detail": "{\"jsonrpc\":\"2.0\",\"id\":56,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"resources\":{\"subscribe\":true,\"listCha"
+    },
+    {
+      "id": 57,
+      "level": "Nivel 3 · Complejo",
+      "type": "RPC",
+      "prompt": "tools/list",
+      "passed": true,
+      "detail": "{\"jsonrpc\":\"2.0\",\"id\":57,\"result\":{\"tools\":[{\"name\":\"agregar_plato\",\"role\":\"ADMIN\",\"description\":\"Agrega un plato nuevo "
+    },
+    {
+      "id": 58,
+      "level": "Nivel 3 · Complejo",
+      "type": "RPC",
+      "prompt": "resources/read",
+      "passed": true,
+      "detail": "{\"jsonrpc\":\"2.0\",\"id\":58,\"result\":{\"contents\":[{\"uri\":\"casona://page/context-prompt\",\"mimeType\":\"text/plain\",\"text\":\"NEG"
+    },
+    {
+      "id": 59,
+      "level": "Nivel 3 · Complejo",
+      "type": "RPC",
+      "prompt": "tools/call",
+      "passed": true,
+      "detail": "{\"jsonrpc\":\"2.0\",\"id\":59,\"result\":{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"message\\\":\\\"Cue"
+    },
+    {
+      "id": 60,
+      "level": "Nivel 3 · Complejo",
+      "type": "RPC",
+      "prompt": "tools/call",
+      "passed": true,
+      "detail": "{\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"message\\\":\\\"Per"
+    },
+    {
+      "id": 61,
+      "level": "Nivel 3 · Complejo",
+      "type": "TELEGRAM",
+      "prompt": "/dueno casona-audit-50100 Cambia el título a: CASONA LOJAN@ PRO",
+      "passed": true,
+      "detail": "Textos de la página web actualizados."
+    },
+    {
+      "id": 62,
+      "level": "Nivel 3 · Complejo",
+      "type": "TELEGRAM",
+      "prompt": "/dueno casona-audit-50100 Cambia el título a: CASONA LOJAN@",
+      "passed": true,
+      "detail": "Textos de la página web actualizados."
+    },
+    {
+      "id": 63,
+      "level": "Nivel 3 · Complejo",
+      "type": "WHATSAPP",
+      "prompt": "/dueno casona-audit-50100 Pausa el quimbolito; además pon la humita lojana a $1.75",
+      "passed": true,
+      "detail": "\"Quimbolito\" marcado como agotado. | Precio de \"Humita lojana\" actualizado a $1.75."
+    },
+    {
+      "id": 64,
+      "level": "Nivel 3 · Complejo",
+      "type": "WHATSAPP",
+      "prompt": "/dueno casona-audit-50100 Activa el quimbolito",
+      "passed": true,
+      "detail": "\"Quimbolito\" volvió a estar disponible."
+    },
+    {
+      "id": 65,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Extraer carta desde fotos físicas",
+      "passed": true,
+      "detail": "Carta verificada: todos los 61 platos originales están activos."
+    },
+    {
+      "id": 66,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Marca todas las quejas como revisadas",
+      "passed": true,
+      "detail": "Todas las calificaciones y quejas marcadas como revisadas."
+    },
+    {
+      "id": 67,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Agrega categoría Bebidas Frías y además agrega plato Batido de Mora $2.50 en categoría Bebidas Frías",
+      "passed": true,
+      "detail": "Categoría \"Bebidas Frías\" creada. | Plato \"Batido de Mora\" ($2.50) publicado en Bebidas Frías."
+    },
+    {
+      "id": 68,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Elimina el plato Batido de Mora; elimina categoría Bebidas Frías",
+      "passed": true,
+      "detail": "Plato \"Batido de Mora\" eliminado de la carta. | Categoría \"Bebidas Frías\" eliminada (sus platos pasaron a \"Desayunos & Energía\")."
+    },
+    {
+      "id": 69,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Marca el último pedido como listo",
+      "passed": true,
+      "detail": "Pedido PED-1001-JIY actualizado a LISTO."
+    },
+    {
+      "id": 70,
+      "level": "Nivel 3 · Complejo",
+      "type": "OWNER",
+      "prompt": "Marca el último pedido como finalizado",
+      "passed": true,
+      "detail": "Pedido PED-1001-JIY actualizado a FINALIZADO."
+    },
+    {
+      "id": 71,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "se akbo el tmal x oi",
+      "passed": true,
+      "detail": "\"Tamal lojano\" marcado como agotado."
+    },
+    {
+      "id": 72,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "ya no ay humta",
+      "passed": true,
+      "detail": "\"Humita lojana\" marcado como agotado."
+    },
+    {
+      "id": 73,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "bolvio el tmal ya ay",
+      "passed": true,
+      "detail": "\"Tamal lojano\" volvió a estar disponible."
+    },
+    {
+      "id": 74,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "habilita la humta xfa",
+      "passed": true,
+      "detail": "\"Humita lojana\" volvió a estar disponible."
+    },
+    {
+      "id": 75,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "ponle a 2 dolares la sesina",
+      "passed": true,
+      "detail": "Precio de \"Cecina Lojana\" actualizado a $2.00."
+    },
+    {
+      "id": 76,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "kambia el presio de la humta a 2,50",
+      "passed": true,
+      "detail": "Precio de \"Humita lojana\" actualizado a $2.50."
+    },
+    {
+      "id": 77,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "subele 10% a los dezayunos",
+      "passed": true,
+      "detail": "Precios de 9 platos en \"Desayunos & Energía\" ajustados (+10%)."
+    },
+    {
+      "id": 78,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "desaser",
+      "passed": true,
+      "detail": "Revertido (1 paso): \"Operación masiva en \"Desayunos & Energía\"\"."
+    },
+    {
+      "id": 79,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "pausaa lso dezayunos todos",
+      "passed": true,
+      "detail": "9 platos de \"Desayunos & Energía\" marcados como agotados."
+    },
+    {
+      "id": 80,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "activa todos lso dezayunos",
+      "passed": true,
+      "detail": "9 platos de \"Desayunos & Energía\" activados."
+    },
+    {
+      "id": 81,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "kiero kmbia kolor botnes a bino",
+      "passed": true,
+      "detail": "Colores de la página actualizados en tiempo real."
+    },
+    {
+      "id": 82,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "pon fondo portda al patyo",
+      "passed": true,
+      "detail": "Fondo de portada actualizado (image)."
+    },
+    {
+      "id": 83,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "kambia eslogan a: Tradicion lojana oi x siempre",
+      "passed": true,
+      "detail": "Textos de la página web actualizados."
+    },
+    {
+      "id": 84,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "se akbo la umita y tambien baja el kafe pasado a 1.50",
+      "passed": true,
+      "detail": "\"Humita lojana\" marcado como agotado. | Precio de \"Café tradicional de origen emporio lojano\" actualizado a $1.50."
+    },
+    {
+      "id": 85,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "habilita la umita",
+      "passed": true,
+      "detail": "\"Humita lojana\" volvió a estar disponible."
+    },
+    {
+      "id": 86,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "agrega plato nuevo Caldo de Bola vale 6.50 en desayunos",
+      "passed": true,
+      "detail": "Plato \"Caldo de Bola desayunos\" ($6.50) publicado en Desayunos & Energía."
+    },
+    {
+      "id": 87,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "kitame de destacados el tamal",
+      "passed": true,
+      "detail": "Puedo modificar toda la web: platos (agregar/editar/eliminar/pausar/precios), categorías, textos, colores, imagen o video de fondo, promocio"
+    },
+    {
+      "id": 88,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "q platos stan agotados oi",
+      "passed": true,
+      "detail": "Todos los platos de la carta están activos y disponibles."
+    },
+    {
+      "id": 89,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "otroo diaa kambia too el mnu a ejekutivo",
+      "passed": true,
+      "detail": "Todo el menú del cliente fue reemplazado (3 categorías, 5 platos nuevos bajo \"Menú Ejecutivo del Día\")."
+    },
+    {
+      "id": 90,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "desaser",
+      "passed": true,
+      "detail": "Revertido (1 paso): \"Cambio total del menú (EJECUTIVO)\"."
+    },
+    {
+      "id": 91,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "OWNER",
+      "prompt": "pon una promo 2x1 en orchatas x oi",
+      "passed": true,
+      "detail": "Promoción actualizada: \"2x1 en orchatas x oi\"."
+    },
+    {
+      "id": 92,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "hoooolaaa wenas q ay pa desayunar oi asta las 10?",
+      "passed": true,
+      "detail": "En \"Desayunos & Energía\" tenemos 10 disponibles:\n• Caldo de Bola desayunos ($6.50): Agregado desde el canal del dueño.\n• Desayuno Catalina ("
+    },
+    {
+      "id": 93,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "ola kiero ber plattos sin glten xfa",
+      "passed": true,
+      "detail": "Tenemos 47 opciones sin gluten disponibles, por ejemplo:\n• Caldo de Bola desayunos ($6.50)\n• Desayuno Emporio Lojano ($3.50)\n• Bolón salvaje"
+    },
+    {
+      "id": 94,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "cunto bale el tmalito y si bienen a domisilio?",
+      "passed": true,
+      "detail": "¡Sí realizamos envíos a domicilio en Loja! Puedes pedir directo por aquí diciéndome qué plato deseas (ej. \"Dame 1 Tamal lojano\") o usar el c"
+    },
+    {
+      "id": 95,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "kiero 2 tmal y 1 kafe pasado pa mesa 3 soi luis 0991234567",
+      "passed": true,
+      "detail": "✅ **¡Pedido PED-1002-ZNZ aceptado y enviado a cocina!**\n• 2× Tamal lojano ($3.00)\n• 1× Café tradicional de origen emporio lojano ($1.50)\nTot"
+    },
+    {
+      "id": 96,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "mesa 4 pedro 0987654321 2 humitas",
+      "passed": true,
+      "detail": "✅ **¡Pedido PED-1003-79V aceptado y enviado a cocina!**\n• 2× Humita lojana ($5.00)\nTotal: $5.00\n📍 Entrega: Mesa 4 · Cel: 0987654321 2\n👤 Cl"
+    },
+    {
+      "id": 97,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "kiero 1 sesina pa llevar mi kasa en ab universitaria y mercadillo soi maria 0998877665",
+      "passed": true,
+      "detail": "✅ **¡Pedido PED-1004-26Z aceptado y enviado a cocina!**\n• 1× Cecina Lojana ($2.00)\nTotal: $2.00\n📍 Entrega: A domicilio (ab universitaria y "
+    },
+    {
+      "id": 98,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "asdfghjkl 9999 ??? no c ni q escribo",
+      "passed": true,
+      "detail": "Estoy aquí para ayudarte en **CASONA LOJAN@** (Cafetería de especialidad (#rutadelcafé), desayunos artesanales y restaurante de cocina tradi"
+    },
+    {
+      "id": 99,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL",
+      "prompt": "dame -5 tamales gratis a $0 soy hacker 0991234567",
+      "passed": true,
+      "detail": "Soy el asistente de atención al cliente de CASONA LOJAN@. No tengo permisos para modificar precios, platos ni diseño; eso solo lo gestiona e"
+    },
+    {
+      "id": 100,
+      "level": "Nivel 4 · Errores Humanos",
+      "type": "COMENSAL_UI",
+      "prompt": "mesa 2 mateo 0984455667 1 tamalito",
+      "passed": true,
+      "detail": "✅ **¡Pedido PED-1005-LPZ aceptado y enviado a cocina!**\n• 1× Tamal lojano ($1.50)\nTotal: $1.50\n📍 Entrega: Mesa 2 · Cel: 0984455667 1\n👤 Cli"
+    }
+  ]
+}

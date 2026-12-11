@@ -8,6 +8,12 @@ import type {
   TenantState,
 } from '../../src/types/restaurant.ts';
 import { resolveScheduleDishQuery } from './knowledgeIndex.ts';
+import {
+  fuzzyTokenMatches,
+  hasFuzzyTerm,
+  normalizeWithShorthand,
+  singularizeEs,
+} from './fuzzySpanish.ts';
 
 export type CustomerSessionStage = 'IDLE' | 'COLLECTING_ORDER_INFO' | 'READY_TO_CONFIRM';
 
@@ -81,19 +87,11 @@ export function resetCustomerSession(restaurantId: string, sessionId = 'default-
 }
 
 function normalize(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[¿?¡!.,;:"()]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeWithShorthand(value);
 }
 
 function singularize(word: string): string {
-  if (word.endsWith('es') && word.length > 4) return word.slice(0, -2);
-  if (word.endsWith('s') && word.length > 3) return word.slice(0, -1);
-  return word;
+  return singularizeEs(word);
 }
 
 const STOPWORDS = new Set([
@@ -104,7 +102,8 @@ const STOPWORDS = new Set([
   'muestrame', 'dime', 'todos', 'todas', 'platos', 'plato', 'menu', 'carta', 'tienen',
   'hay', 'esta', 'estan', 'hoy', 'ver', 'categoria', 'seccion', 'precio', 'cuesta', 'vale',
   'sobre', 'acerca', 'mas', 'tambien', 'otro', 'otra', 'hola', 'buenas', 'dias', 'tardes',
-  'noches', 'este', 'esta', 'eso', 'ese',
+  'noches', 'este', 'eso', 'ese', 'oyga', 'oiga', 'disculpe', 'necesito', 'nesecito', 'quisiera',
+  'mesa', 'domicilio', 'llevar', 'soy', 'celular', 'direccion', 'casa',
 ]);
 
 function extractKeywords(text: string): string[] {
@@ -130,25 +129,32 @@ const NUMBER_WORDS: Record<string, number> = {
 
 function extractQuantity(text: string): number {
   const norm = normalize(text);
-  // Ignore price numbers like $2.75 when looking for item count
-  const withoutPrices = norm.replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, ' ');
+  // Ignore price numbers like $2.75 and phone numbers (7+ digits) and table numbers ("mesa 3")
+  const withoutPricesAndMeta = norm
+    .replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, ' ')
+    .replace(/\bmesa\s*#?\s*\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{6,}\b/g, ' ');
   // Reject negative numbers explicitly so "-5 tamales" can never create negative totals
-  if (/-\s*\d+/.test(withoutPrices)) return 1;
-  const digitMatch = withoutPrices.match(/\b(\d{1,2})\b/);
+  if (/-\s*\d+/.test(withoutPricesAndMeta)) return 1;
+  const digitMatch = withoutPricesAndMeta.match(/\b(\d{1,2})\b/);
   if (digitMatch) {
     const n = parseInt(digitMatch[1], 10);
     if (n >= 1 && n <= 20) return n;
   }
   for (const [word, qty] of Object.entries(NUMBER_WORDS)) {
     const re = new RegExp(`\\b${word}\\b`, 'i');
-    if (re.test(withoutPrices)) return qty;
+    if (re.test(withoutPricesAndMeta)) return qty;
   }
   return 1;
 }
 
 function scoreDishMatch(dish: Dish, rawQuery: string): number {
-  // Strip prices and order filler words before matching dish name
-  const cleaned = rawQuery.replace(/\(\s*\$?\s*\d+(?:[.,]\d{1,2})?\s*\)/g, ' ').replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, ' ');
+  // Strip prices, phones, and order filler metadata before matching dish name
+  const cleaned = rawQuery
+    .replace(/\(\s*\$?\s*\d+(?:[.,]\d{1,2})?\s*\)/g, ' ')
+    .replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, ' ')
+    .replace(/\b\d{6,}\b/g, ' ')
+    .replace(/\bmesa\s*#?\s*\d{1,2}\b/gi, ' ');
   const normQuery = normalize(cleaned);
   const normDishName = normalize(dish.name);
 
@@ -157,7 +163,7 @@ function scoreDishMatch(dish: Dish, rawQuery: string): number {
   if (normQuery.includes(normDishName)) return 85 + normDishName.length / 10;
   if (normDishName.includes(normQuery) && normQuery.length >= 4) return 60;
 
-  const queryTokens = extractKeywords(cleaned).map(singularize);
+  const queryTokens = extractKeywords(cleaned).map(singularize).filter((t) => !/^\d+$/.test(t));
   if (queryTokens.length === 0) return 0;
 
   const dishNameTokens = normDishName.split(/\s+/).map(singularize);
@@ -166,18 +172,28 @@ function scoreDishMatch(dish: Dish, rawQuery: string): number {
     .map(singularize);
 
   let nameHits = 0;
+  let exactNameHits = 0;
   let descHits = 0;
   for (const qt of queryTokens) {
-    if (dishNameTokens.some((dn) => dn === qt || (qt.length >= 4 && dn.includes(qt)))) {
+    if (dishNameTokens.some((dn) => dn === qt)) {
+      exactNameHits++;
       nameHits++;
-    } else if (descTokens.some((dt) => dt === qt || (qt.length >= 4 && dt.includes(qt)))) {
+    } else if (dishNameTokens.some((dn) => fuzzyTokenMatches(qt, dn))) {
+      nameHits++;
+    } else if (descTokens.some((dt) => fuzzyTokenMatches(qt, dt))) {
       descHits++;
     }
   }
 
   if (nameHits === 0 && descHits === 0) return 0;
   const coverage = nameHits / Math.max(1, dishNameTokens.length);
-  return nameHits * 12 + coverage * 20 + descHits * 2;
+  const pasadoBonus =
+    queryTokens.includes('pasado') &&
+    queryTokens.includes('cafe') &&
+    normDishName.includes('cafe tradicional')
+      ? 12
+      : 0;
+  return nameHits * 12 + exactNameHits * 4 + coverage * 20 + descHits * 2 + pasadoBonus;
 }
 
 function findMatchingDishes(dishes: Dish[], query: string): { dish: Dish; score: number }[] {
@@ -185,6 +201,47 @@ function findMatchingDishes(dishes: Dish[], query: string): { dish: Dish; score:
     .map((dish) => ({ dish, score: scoreDishMatch(dish, query) }))
     .filter((entry) => entry.score >= 10)
     .sort((a, b) => b.score - a.score);
+}
+
+function extractMultiDishRequests(dishes: Dish[], rawMessage: string): { dish: Dish; quantity: number }[] {
+  // Strip address/name/phone tails when scanning multi-item clauses (keeps "bolivar y sucre" out of dish matching)
+  const preMeta = rawMessage
+    .replace(/\b(soy|me llamo|mi nombre es|a nombre de|direccion|direcci[oó]n|enviar a|para llevar|a domicilio|en mesa|mesa\s*#?\s*\d{1,2}|referencia|ref)\b[\s\S]*/i, '')
+    .replace(/\+?\d[\d\s-]{6,13}\d/g, ' ')
+    .trim();
+  const scanText = preMeta.length >= 3 ? preMeta : rawMessage;
+  const parts = scanText
+    .split(/\s*,\s*|\s+\by\b\s+/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+
+  if (parts.length <= 1) {
+    const matches = findMatchingDishes(dishes, scanText);
+    if (matches[0] && matches[0].score >= 14) {
+      return [{ dish: matches[0].dish, quantity: extractQuantity(scanText) }];
+    }
+    const fullMatches = findMatchingDishes(dishes, rawMessage);
+    return fullMatches[0] && fullMatches[0].score >= 14
+      ? [{ dish: fullMatches[0].dish, quantity: extractQuantity(rawMessage) }]
+      : [];
+  }
+
+  const picked: { dish: Dish; quantity: number }[] = [];
+  for (const part of parts) {
+    const m = findMatchingDishes(dishes, part);
+    if (m[0] && m[0].score >= 18) {
+      const qty = extractQuantity(part);
+      const existing = picked.find((p) => p.dish.id === m[0].dish.id);
+      if (existing) existing.quantity += qty;
+      else picked.push({ dish: m[0].dish, quantity: qty });
+    }
+  }
+  if (picked.length > 0) return picked;
+
+  const fallback = findMatchingDishes(dishes, rawMessage);
+  return fallback[0] && fallback[0].score >= 14
+    ? [{ dish: fallback[0].dish, quantity: extractQuantity(rawMessage) }]
+    : [];
 }
 
 function findCategoryExactOrExplicit(
@@ -217,9 +274,9 @@ function findCategoryExactOrExplicit(
     let nameHits = 0;
     let subHits = 0;
     for (const qt of tokens) {
-      if (nameWords.some((cw) => cw === qt || (qt.length >= 4 && (cw.includes(qt) || qt.includes(cw))))) {
+      if (nameWords.some((cw) => fuzzyTokenMatches(qt, cw))) {
         nameHits += 1;
-      } else if (subtitleWords.some((sw) => sw === qt)) {
+      } else if (subtitleWords.some((sw) => fuzzyTokenMatches(qt, sw))) {
         subHits += 1;
       }
     }
@@ -300,14 +357,14 @@ function extractSlotsFromMessage(message: string, session: CustomerSalesSession)
     .replace(/\s+/g, ' ')
     .trim();
 
-  // 2. Delivery mode detection
+  // 2. Delivery mode detection (incluye typos/jerga: domisilio, pa llevar, mi kasa, en el lokl)
   if (
-    /\b(domicilio|delivery|envio|enviar a casa|a mi casa|para llevar a domicilio|en mi casa)\b/.test(
+    /\b(domicilio|domisilio|delivery|deliberi|envio|enbio|enviar a casa|a mi casa|mi kasa|para llevar|en mi casa)\b/.test(
       norm,
     )
   ) {
     session.deliveryMode = 'DOMICILIO';
-  } else if (/\b(mesa|en el local|para comer aqui|en el restaurante|salon|patio)\b/.test(norm)) {
+  } else if (/\b(mesa|en el local|en el lokl|para comer aqui|en el restaurante|salon|patio)\b/.test(norm)) {
     session.deliveryMode = 'MESA';
   }
 
@@ -318,29 +375,39 @@ function extractSlotsFromMessage(message: string, session: CustomerSalesSession)
     session.tableNumber = `Mesa ${mesaMatch[1]}`;
   }
 
-  // 4. Customer name extraction ("para Israel Geovanny CAlva", "soy María", "a nombre de Carlos")
-  const nameMatch = withoutPhone.match(
-    /(?:soy|me llamo|mi nombre es|a nombre de|nombre\s*:|para)\s+([A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]+){0,3})/i,
-  );
-  if (nameMatch?.[1]) {
-    const candidateName = nameMatch[1]
-      .replace(
-        /\b(con|y|en|para|tel|telefono|celular|numero|mesa|domicilio|llevar|comer|aqui|referencia|ref|frente|cerca)\b.*$/i,
-        '',
-      )
-      .trim();
-    if (
-      candidateName.length >= 2 &&
-      !/^(domicilio|llevar|aqui|mesa|casa|mi casa|el local|comer)$/i.test(normalize(candidateName))
-    ) {
-      session.customerName = candidateName;
+  // 4. Customer name extraction ("soy Luis", "soi maria", "me llamo Juan", "para Israel Geovanny Calva")
+  // Always prioritize explicit identity markers before "para ..." so "para mesa 3" / "para llevar" never shadows "soy Luis"
+  const normWithoutPhone = normalize(withoutPhone);
+  const nonNameWords = /^(domicilio|domisilio|llevar|aqui|mesa|casa|mi|el|la|los|las|comer|todos|todas|ver|un|una)$/i;
+  const pickValidName = (regex: RegExp): string | undefined => {
+    for (const m of normWithoutPhone.matchAll(regex)) {
+      if (!m[1]) continue;
+      const candidateName = m[1]
+        .replace(
+          /\b(con|y|en|para|tel|telefono|celular|numero|mesa|domicilio|llevar|comer|aqui|referencia|ref|frente|cerca)\b.*$/i,
+          '',
+        )
+        .trim();
+      if (candidateName.length >= 2 && !nonNameWords.test(candidateName)) {
+        return candidateName
+          .split(/\s+/)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+      }
     }
+    return undefined;
+  };
+  const extractedName =
+    pickValidName(/(?:soy|me llamo|mi nombre es|a nombre de|nombre\s*:)\s+([a-zñ]+(?:\s+[a-zñ]+){0,3})/gi) ||
+    pickValidName(/\bpara\s+([a-zñ]+(?:\s+[a-zñ]+){0,3})/gi);
+  if (extractedName) {
+    session.customerName = extractedName;
   }
 
   // Strip name clause before extracting reference/address
   const withoutNameAndPhone = withoutPhone
     .replace(
-      /(?:soy|me llamo|mi nombre es|a nombre de|nombre\s*:|para)\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]+){0,3}/gi,
+      /(?:soy|soi|me llamo|mi nombre es|a nombre de|nombre\s*:|para)\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:\s+[A-Za-zÁÉÍÓÚÑáéíóúñ]+){0,3}/gi,
       ' ',
     )
     .replace(/\s+/g, ' ')
@@ -361,27 +428,27 @@ function extractSlotsFromMessage(message: string, session: CustomerSalesSession)
   const addrStripPrefixes = (raw: string) =>
     raw
       .replace(
-        /^(?:a\s+domicilio|domicilio|env[ií]o|enviar(?:\s+a)?|direcci[oó]n\s*:?|a\s+la|en\s+la|a\s+el|en\s+el|al|en|a)\s+/i,
+        /^(?:a\s+domicilio|domicilio|domisilio|pa\s+llevar|para\s+llevar|env[ií]o|enviar(?:\s+a)?|mi\s+kasa\s+en|mi\s+casa\s+en|direcci[oó]n\s*:?|a\s+la|en\s+la|a\s+el|en\s+el|al|en|a)\s+/i,
         '',
       )
       .replace(/^[,.\s-]+|[,.\s-]+$/g, '')
       .trim();
 
   const explicitAddrPrefixMatch = withoutRefNamePhone.match(
-    /(?:direcci[oó]n\s*:?\s*|enviar\s+a\s+)([^,.;\n]{4,90})/i,
+    /(?:direcci[oó]n\s*:?|direksion\s*:?|enviar\s+a\s+|mi\s+kasa\s+en\s+|mi\s+casa\s+en\s+)([^,.;\n]{4,90})/i,
   );
-  const articleAddrMatch = withoutRefNamePhone.match(/(?:a\s+la\s+|en\s+la\s+)([^,.;\n]{4,90})/i);
+  const articleAddrMatch = withoutRefNamePhone.match(/(?:a\s+la|en\s+la)\s+([^,.;\n]{4,90})/i);
   const looksLikeMenuPhrase = /\b(platos|desayuno|desayunos|energia|bebidas|sanduches|alitas|postres|categoria|menu|carta)\b/i.test(
     normalize(withoutRefNamePhone),
   );
   const hasStreetIntersection =
     !looksLikeMenuPhrase &&
-    (/\b(a\s+la|en\s+la|entre|calle|esquina|av|avenida|domicilio)\b/i.test(norm) ||
+    (/\b(a\s+la|en\s+la|entre|calle|kalle|klle|esquina|av|avenida|domicilio)\b/i.test(norm) ||
       session.stage !== 'IDLE') &&
     /\b[a-záéíóúñ]{3,}\s+y\s+[a-záéíóúñ]{3,}\b/i.test(withoutRefNamePhone);
   const hasAddressKeyword =
     !looksLikeMenuPhrase &&
-    /(calle|av\.?|avenida|sector|barrio|cdla|ciudadela|urb|urbanizaci[oó]n|casa|edificio|departamento|frente|esquina|loja|parque|plaza)/i.test(
+    /(calle|kalle|klle|av\.?|avda|avenida|sector|barrio|bario|cdla|ciudadela|urb|urbanizaci[oó]n|casa|kasa|edificio|departamento|frente|esquina|eskina|loja|parque|plaza)/i.test(
       withoutRefNamePhone,
     );
 
@@ -406,11 +473,10 @@ function extractSlotsFromMessage(message: string, session: CustomerSalesSession)
     !session.deliveryReference &&
     !mesaMatch &&
     withoutRefNamePhone.length >= 4 &&
-    /\b(frente|cerca|junto|detras|casa|edificio|porton|color|esquina|puerta)\b/i.test(
+    /\b(frente|cerca|serca|junto|detras|casa|edificio|porton|color|esquina|puerta)\b/i.test(
       normalize(withoutRefNamePhone),
     )
   ) {
-    // Customer already gave address earlier and is now giving a helpful landmark reference!
     session.deliveryReference = withoutRefNamePhone.replace(/^[,.\s-]+|[,.\s-]+$/g, '').trim();
   } else if (
     session.deliveryMode === 'DOMICILIO' &&
@@ -426,7 +492,30 @@ function extractSlotsFromMessage(message: string, session: CustomerSalesSession)
     }
   }
 
-  // 7. Fallback short plain name reply when collecting info and only name is missing
+  // 7. Scrambled plain name fallback when collecting info or all other slots exist (e.g. "mesa 3 2 humitas juan 0991112233")
+  if (!session.customerName && session.deliveryMode && (session.tableNumber || session.deliveryAddress)) {
+    const strippedForName = withoutRefNamePhone
+      .replace(/\bmesa\s*#?\s*\d{1,2}\b/gi, ' ')
+      .replace(/\b(domicilio|domisilio|llevar|para|pa|mesa|local|aqui|aki|quiero|kiero|qiero|dame|deme|por\s+favor|xfa|gracias|tamal|tamales|tmal|tamalito|tamalitos|humita|humitas|umita|umitas|humta|humitita|cecina|sesina|cafe|kafe|kafecito|cafecito|pasado|seco|chivo|chibo|horchata|orchata|empanada|y|con|en|el|la|los|las|de|del|al|un|una|uno|dos|tres|cuatro|cinco)\b/gi, ' ')
+      .replace(/\b\d+\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const cleanedTokens = strippedForName
+      .split(/\s+/)
+      .filter((t) => /^[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}$/.test(t));
+    if (
+      cleanedTokens.length >= 1 &&
+      cleanedTokens.length <= 3 &&
+      !/^(si|no|ok|dale|listo|confirma|confirmo|confirmar|cancela|cancelar|gracias)$/i.test(
+        normalize(cleanedTokens.join(' ')),
+      )
+    ) {
+      session.customerName = cleanedTokens
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+    }
+  }
+
   if (
     session.stage !== 'IDLE' &&
     !session.customerName &&
@@ -671,26 +760,34 @@ export function processCustomerSalesChat(
     });
   }
 
-  // 2. Match dishes & detect order intent early
+  // 2. Match dishes & detect order intent early (supports typos, slang & scrambled order)
   const dishMatches = findMatchingDishes(tenant.dishes, message);
   const topDishMatch = dishMatches[0];
-  const hasStrongDishMatch = Boolean(topDishMatch && topDishMatch.score >= 22);
+  const hasStrongDishMatch = Boolean(topDishMatch && topDishMatch.score >= 20);
   const hasPurchaseVerb =
-    /\b(dame|deme|quiero|pedir|pido|ordenar|ordeno|compra|comprame|vendeme|vende|llevo|agrega|agregar|ponme|mandame|enviame|traeme)\b/.test(
-      norm,
-    );
+    hasFuzzyTerm(norm, [
+      'dame', 'deme', 'quiero', 'pedir', 'pido', 'ordenar', 'ordeno', 'compra',
+      'vendeme', 'vende', 'llevo', 'agrega', 'ponme', 'mandame', 'enviame',
+      'traeme', 'necesito', 'quisiera', 'me da', 'me das',
+    ]);
   const hasFollowUpOrderRef =
     /\b(ese|esa|eso|el primero|la primera|lo quiero|uno de esos|una de esas|agregalo|si quiero)\b/.test(
       norm,
     ) && session.lastRecommendedDishIds.length > 0;
 
   const isGreeting =
-    /^(hola|buenos dias|buenas tardes|buenas noches|hey|saludos|que tal)(\s+.*)?$/.test(norm) &&
+    /^(hola|buenos dias|buenas tardes|buenas noches|hey|saludos|que tal|buenas)(\s+.*)?$/.test(norm) &&
     norm.split(/\s+/).length <= 4;
 
   const isExplicitInfoQuestion =
     message.includes('?') ||
-    /\b(recomiend|destacad|mejor|mision|vision|valores|principios|quienes son|que negocio|clase de negocio|historia|horario|horarios|abren|cierran|donde quedan|ubicacion|alerg|mani|gluten|vegetarian|hacen envios|tienen domicilio|cuanto cuesta|que hay|que tienen|que platos|tienes hasta|todos los platos|toda la carta|categorias|pagar con qr|codigo qr|transferencia|cuenta bancaria|banco|calificacion|resenas|opiniones|como es el local|patio|fotos|10h30|10 y 30)\b/.test(
+    hasFuzzyTerm(norm, [
+      'recomiendan', 'destacados', 'mejor', 'mision', 'vision', 'valores', 'principios',
+      'historia', 'horario', 'abren', 'cierran', 'ubicacion', 'alergeno', 'mani', 'gluten',
+      'vegetariano', 'cuanto', 'cuesta', 'vale', 'calificacion', 'resena', 'opinion',
+      'instalaciones', 'patio', 'fotos', 'transferencia', 'banco', 'cuenta', 'categorias',
+    ]) ||
+    /\b(quienes son|que negocio|clase de negocio|donde quedan|hacen envios|tienen domicilio|que hay|que tienen|que platos|tienes hasta|todos los platos|toda la carta|pagar con qr|codigo qr|como es el local|10h30|10 y 30)\b/.test(
       norm,
     );
 
@@ -725,13 +822,27 @@ export function processCustomerSalesChat(
     /\b(todos\s+los\s+platos|los\s+platos\s+de|que\s+platos\s+(?:hay|tienen)|platos\s+de\s+|ver\s+categoria|categoria)\b/.test(
       norm,
     );
+  const isBrowsingOrDietQuery =
+    /\b(?:quiero|quisiera|puedo)\s+(?:ver|saber|conocer|consultar)\b/.test(norm) ||
+    hasFuzzyTerm(norm, ['gluten', 'vegetariano', 'vegetariana', 'alergia', 'alergeno', 'mani']);
 
-  // 4. Active Sale / Order Intent (HIGHEST PRIORITY when ordering a dish, unless listing a category)
+  // Also detect implicit order if customer sent dish + delivery/mesa/phone slots without explicit verb (e.g. "mesa 3 2 humitas juan 0991112233")
+  const hasImplicitOrderSlots =
+    hasStrongDishMatch &&
+    (/\bmesa\s*#?\s*\d{1,2}\b/i.test(norm) || /(?:\+?\d[\d\s-]{6,13}\d)/.test(message)) &&
+    !isExplicitInfoQuestion;
+
+  // 4. Active Sale / Order Intent (HIGHEST PRIORITY when ordering a dish, unless listing a category or asking diet/browsing question)
   if (
     !isCategoryListingPhrase &&
-    ((hasPurchaseVerb && (dishMatches.length > 0 || hasFollowUpOrderRef)) || hasFollowUpOrderRef)
+    !isBrowsingOrDietQuery &&
+    ((hasPurchaseVerb && (dishMatches.length > 0 || hasFollowUpOrderRef)) ||
+      hasFollowUpOrderRef ||
+      hasImplicitOrderSlots)
   ) {
+    const requestedDishes = extractMultiDishRequests(tenant.dishes, message);
     const targetDish =
+      requestedDishes[0]?.dish ||
       dishMatches[0]?.dish ||
       tenant.dishes.find((d) => d.id === session.lastRecommendedDishIds[0] && d.available);
 
@@ -744,12 +855,23 @@ export function processCustomerSalesChat(
       });
     }
 
-    if (!targetDish.available) {
+    const itemsToAdd =
+      requestedDishes.length > 0
+        ? requestedDishes
+        : [{ dish: targetDish, quantity: extractQuantity(message) }];
+
+    const soldOutItem = itemsToAdd.find((entry) => !entry.dish.available);
+    if (soldOutItem && itemsToAdd.length === 1) {
       const sameCatAlternatives = tenant.dishes
-        .filter((d) => d.category_id === targetDish.category_id && d.available && d.id !== targetDish.id)
+        .filter(
+          (d) =>
+            d.category_id === soldOutItem.dish.category_id &&
+            d.available &&
+            d.id !== soldOutItem.dish.id,
+        )
         .slice(0, 3);
       return finalize({
-        reply: `Lo siento mucho, **${targetDish.name}** se acaba de agotar por hoy.${
+        reply: `Lo siento mucho, **${soldOutItem.dish.name}** se acaba de agotar por hoy.${
           sameCatAlternatives.length > 0
             ? ` Pero tenemos disponibles al instante:\n${sameCatAlternatives
                 .map((a) => `• ${a.name} ($${a.price.toFixed(2)})`)
@@ -763,17 +885,19 @@ export function processCustomerSalesChat(
       });
     }
 
-    const qty = extractQuantity(message);
-    const existing = session.draftItems.find((i) => i.dishId === targetDish.id);
-    if (existing) {
-      existing.quantity += qty;
-    } else {
-      session.draftItems.push({
-        dishId: targetDish.id,
-        name: targetDish.name,
-        price: targetDish.price,
-        quantity: qty,
-      });
+    for (const entry of itemsToAdd) {
+      if (!entry.dish.available) continue;
+      const existing = session.draftItems.find((i) => i.dishId === entry.dish.id);
+      if (existing) {
+        existing.quantity += entry.quantity;
+      } else {
+        session.draftItems.push({
+          dishId: entry.dish.id,
+          name: entry.dish.name,
+          price: entry.dish.price,
+          quantity: entry.quantity,
+        });
+      }
     }
 
     extractSlotsFromMessage(message, session);
@@ -812,9 +936,9 @@ export function processCustomerSalesChat(
 
   // 6. Business Identity: Mission, Vision, Values, Business Type & Heritage
   const bp = tenant.identity.businessProfile;
-  const asksMission = norm.includes('mision');
-  const asksVision = norm.includes('vision');
-  const asksValues = norm.includes('valores') || norm.includes('principios');
+  const asksMission = hasFuzzyTerm(norm, ['mision']);
+  const asksVision = hasFuzzyTerm(norm, ['vision']);
+  const asksValues = hasFuzzyTerm(norm, ['valores', 'principios']);
   if (asksMission || asksVision || asksValues) {
     const sections: string[] = [];
     if (asksMission) sections.push(`• **Misión:** ${bp.mission}`);
@@ -832,7 +956,7 @@ export function processCustomerSalesChat(
     norm.includes('clase de negocio') ||
     norm.includes('quienes son') ||
     norm.includes('que es casona') ||
-    norm.includes('historia')
+    hasFuzzyTerm(norm, ['historia'])
   ) {
     return finalize({
       reply: `Somos **${tenant.identity.siteConfig.heroTitle}** (desde ${tenant.identity.sinceYear} en ${tenant.identity.city}):\n${bp.businessType}\n📍 ${tenant.identity.siteConfig.address}\n⏰ Desayunos ${tenant.identity.hours.breakfast} · Cafetería ${tenant.identity.hours.cafeteria} · Cocina ${tenant.identity.hours.kitchen}.\n\n¿Te gustaría pedir algo para tu mesa o a domicilio?`,
@@ -855,7 +979,7 @@ export function processCustomerSalesChat(
   }
 
   // 8. Recommendations (Run BEFORE category search so "recomiendan" never hijacks a category)
-  if (norm.includes('recomiend') || norm.includes('destacad') || norm.includes('mejor') || norm.includes('especialidad')) {
+  if (hasFuzzyTerm(norm, ['recomiendan', 'recomienda', 'destacados', 'mejor', 'especialidad'])) {
     const featured = tenant.dishes.filter((d) => d.featured && d.available).slice(0, 4);
     const list = featured.length > 0 ? featured : tenant.dishes.filter((d) => d.available).slice(0, 4);
     session.lastRecommendedDishIds = list.map((d) => d.id);
@@ -892,7 +1016,7 @@ export function processCustomerSalesChat(
 
   // 9. Entire menu overview
   if (
-    (norm.includes('categorias') || norm.includes('secciones') || norm.includes('toda la carta') || norm.includes('todo el menu')) &&
+    (hasFuzzyTerm(norm, ['categorias', 'secciones']) || norm.includes('toda la carta') || norm.includes('todo el menu')) &&
     !norm.includes('de ')
   ) {
     const sorted = [...tenant.categories].sort((a, b) => a.order - b.order);
@@ -911,12 +1035,7 @@ export function processCustomerSalesChat(
   // 10. Payment QR / Account, Ratings, Spaces, Delivery, Hours, Address, Promo (before fuzzy dish/category matching)
   if (
     norm.includes('qr') ||
-    norm.includes('pago') ||
-    norm.includes('pagar') ||
-    norm.includes('transferencia') ||
-    norm.includes('banco') ||
-    norm.includes('cuenta') ||
-    norm.includes('deuna')
+    hasFuzzyTerm(norm, ['pago', 'pagar', 'transferencia', 'banco', 'cuenta', 'deuna'])
   ) {
     const qr = tenant.identity.paymentQrConfig;
     return finalize({
@@ -930,7 +1049,7 @@ export function processCustomerSalesChat(
     });
   }
 
-  if (norm.includes('calificacion') || norm.includes('resena') || norm.includes('opinion') || norm.includes('opinan') || norm.includes('estrellas')) {
+  if (hasFuzzyTerm(norm, ['calificacion', 'resena', 'opinion', 'opinan', 'estrellas'])) {
     const avg =
       tenant.feedbacks.length > 0
         ? (tenant.feedbacks.reduce((s, f) => s + f.rating, 0) / tenant.feedbacks.length).toFixed(1)
@@ -943,7 +1062,7 @@ export function processCustomerSalesChat(
     });
   }
 
-  if (norm.includes('instalaciones') || norm.includes('patio') || norm.includes('salon') || norm.includes('ambiente') || norm.includes('fotos') || norm.includes('como es el local')) {
+  if (hasFuzzyTerm(norm, ['instalaciones', 'patio', 'salon', 'ambiente', 'fotos']) || norm.includes('como es el local')) {
     return finalize({
       reply: `🏛️ **${tenant.identity.siteConfig.heroTitle}** funciona en una casona patrimonial en ${tenant.identity.siteConfig.address}:\n${tenant.identity.galleryPhotos.map((p) => `• ${p.label}`).join('\n')}\n\nPuedes explorar las fotos tocando **"Conoce el local"** arriba.`,
       mutated: false,
@@ -952,7 +1071,7 @@ export function processCustomerSalesChat(
     });
   }
 
-  if (norm.includes('domicilio') || norm.includes('envio') || norm.includes('delivery')) {
+  if (hasFuzzyTerm(norm, ['domicilio', 'envio', 'delivery'])) {
     return finalize({
       reply: '¡Sí realizamos envíos a domicilio en Loja! Puedes pedir directo por aquí diciéndome qué plato deseas (ej. "Dame 1 Tamal lojano") o usar el carrito en pantalla.',
       mutated: false,
@@ -960,7 +1079,7 @@ export function processCustomerSalesChat(
       sessionState: session.stage,
     });
   }
-  if (norm.includes('horario') || norm.includes('abren') || norm.includes('cierran')) {
+  if (hasFuzzyTerm(norm, ['horario', 'abren', 'cierran'])) {
     return finalize({
       reply: `Horarios de **${tenant.identity.siteConfig.heroTitle}**:\n• Desayunos: ${tenant.identity.hours.breakfast}\n• Cafetería: ${tenant.identity.hours.cafeteria}\n• Cocina completa: ${tenant.identity.hours.kitchen}`,
       mutated: false,
@@ -968,7 +1087,7 @@ export function processCustomerSalesChat(
       sessionState: session.stage,
     });
   }
-  if (norm.includes('direccion') || norm.includes('ubicacion') || norm.includes('donde quedan') || norm.includes('donde estan')) {
+  if (hasFuzzyTerm(norm, ['direccion', 'ubicacion']) || norm.includes('donde quedan') || norm.includes('donde estan')) {
     return finalize({
       reply: `Estamos en ${tenant.identity.siteConfig.address} (${tenant.identity.city}).`,
       mutated: false,
@@ -976,7 +1095,7 @@ export function processCustomerSalesChat(
       sessionState: session.stage,
     });
   }
-  if (norm.includes('promo') || norm.includes('oferta')) {
+  if (hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta'])) {
     return finalize({
       reply: tenant.promo.active
         ? `Promoción vigente: ${tenant.promo.title} — ${tenant.promo.description}`
@@ -988,8 +1107,8 @@ export function processCustomerSalesChat(
   }
 
   // 11. Allergens & diet (before single-dish match so "opciones vegetarianas o sin gluten" shows full options)
-  if (norm.includes('mani') || norm.includes('alerg') || norm.includes('gluten') || norm.includes('vegetarian') || norm.includes('lact')) {
-    if (norm.includes('mani')) {
+  if (hasFuzzyTerm(norm, ['mani', 'alergia', 'alergeno', 'gluten', 'vegetariano', 'lacteos'])) {
+    if (hasFuzzyTerm(norm, ['mani'])) {
       return finalize({
         reply: 'Nuestros platos principales no llevan maní. La Ensalada Emporio contiene nueces y el Cappuccino Amaretto notas de almendra.',
         mutated: false,
@@ -997,7 +1116,7 @@ export function processCustomerSalesChat(
         sessionState: session.stage,
       });
     }
-    if (norm.includes('gluten')) {
+    if (hasFuzzyTerm(norm, ['gluten'])) {
       const gf = tenant.dishes.filter((d) => d.available && !d.allergens.includes('Gluten'));
       return finalize({
         reply: `Tenemos ${gf.length} opciones sin gluten disponibles, por ejemplo:\n${gf
@@ -1009,7 +1128,7 @@ export function processCustomerSalesChat(
         sessionState: session.stage,
       });
     }
-    if (norm.includes('vegetarian')) {
+    if (hasFuzzyTerm(norm, ['vegetariano', 'vegetariana', 'vegetarianos'])) {
       const veg = tenant.dishes.filter(
         (d) => d.available && d.tags.some((t) => normalize(t).includes('vegetarian')),
       );
@@ -1027,16 +1146,11 @@ export function processCustomerSalesChat(
 
   // 12. Explicit Category query ("dame los platos de desayuno y energia", "qué platos tienen en Sabor Tradicional de Loja", "qué cafés o bebidas ofrecen")
   const asksForCategoryList =
-    norm.includes('todos') ||
-    norm.includes('todas') ||
-    norm.includes('muestrame') ||
-    norm.includes('lista') ||
+    hasFuzzyTerm(norm, ['todos', 'todas', 'muestrame', 'lista', 'ofrecen', 'categoria']) ||
     norm.includes('que hay') ||
     norm.includes('que tienen') ||
     norm.includes('que platos') ||
     norm.includes('platos de') ||
-    norm.includes('ofrecen') ||
-    norm.includes('categoria') ||
     norm.startsWith('ver ');
 
   const matchedCategory = findCategoryExactOrExplicit(tenant.categories, message);

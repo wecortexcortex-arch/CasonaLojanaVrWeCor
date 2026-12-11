@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import {
   ALLOWED_MEDIA_FILES,
@@ -13,6 +15,12 @@ import {
   processCustomerSalesChat,
   type BrainChatResult,
 } from '../ai/customerSalesBrain.ts';
+import {
+  fuzzyTokenMatches,
+  hasFuzzyTerm,
+  normalizeWithShorthand,
+  singularizeEs,
+} from '../ai/fuzzySpanish.ts';
 import { buildFullTenantContextText } from '../ai/knowledgeIndex.ts';
 import { evaluateSystemHealth } from '../monitoring/healthMonitor.ts';
 import type {
@@ -25,8 +33,54 @@ import type {
   TenantState,
 } from '../../src/types/restaurant.ts';
 
+const STATE_FILE_PATH =
+  process.env.CASONA_STATE_FILE || path.resolve(process.cwd(), '.data', 'casona-state.json');
+
 const tenants = new Map<string, TenantState>();
-tenants.set(DEFAULT_RESTAURANT_ID, createInitialTenantState());
+
+function loadTenantsFromDisk() {
+  if (process.env.CASONA_DISABLE_DISK_PERSIST === 'true') return;
+  try {
+    if (!fs.existsSync(STATE_FILE_PATH)) return;
+    const raw = fs.readFileSync(STATE_FILE_PATH, 'utf-8');
+    if (!raw.trim()) return;
+    const parsed = JSON.parse(raw) as Record<string, TenantState>;
+    for (const [rid, state] of Object.entries(parsed)) {
+      if (state && state.identity && Array.isArray(state.dishes) && Array.isArray(state.orders)) {
+        tenants.set(rid, state);
+      }
+    }
+  } catch {
+    // Non-fatal: fallback cleanly to fresh seed
+  }
+}
+
+export function persistTenantState(restaurantId?: string) {
+  if (process.env.CASONA_DISABLE_DISK_PERSIST === 'true') return;
+  try {
+    if (restaurantId && !tenants.has(restaurantId)) return;
+    const dir = path.dirname(STATE_FILE_PATH);
+    fs.mkdirSync(dir, { recursive: true });
+    const serializedObj: Record<string, TenantState> = {};
+    for (const [rid, state] of tenants.entries()) {
+      serializedObj[rid] = {
+        ...state,
+        snapshots: state.snapshots.slice(0, 40),
+        mcpLogs: state.mcpLogs.slice(0, 40),
+      };
+    }
+    const tmpPath = `${STATE_FILE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(serializedObj), 'utf-8');
+    fs.renameSync(tmpPath, STATE_FILE_PATH);
+  } catch {
+    // Ignore ephemeral read-only fs issues
+  }
+}
+
+loadTenantsFromDisk();
+if (!tenants.has(DEFAULT_RESTAURANT_ID)) {
+  tenants.set(DEFAULT_RESTAURANT_ID, createInitialTenantState());
+}
 
 export function getTenant(restaurantId: string = DEFAULT_RESTAURANT_ID): TenantState {
   let tenant = tenants.get(restaurantId);
@@ -272,13 +326,7 @@ export function isAdminTool(toolName: string): boolean {
 }
 
 function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[¿?¡!.,;:()"]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeWithShorthand(value);
 }
 
 const STOPWORDS = new Set([
@@ -287,6 +335,7 @@ const STOPWORDS = new Set([
   'dame', 'deme', 'muestrame', 'dime', 'todos', 'todas', 'platos', 'plato', 'menu',
   'carta', 'tienen', 'hay', 'esta', 'estan', 'hoy', 'quiero', 'ver', 'favor',
   'categoria', 'seccion', 'precio', 'cuesta', 'vale', 'sobre', 'acerca', 'mas',
+  'dolares', 'dolar', 'poner', 'ponle', 'subele', 'bajale', 'cambia', 'actualiza',
 ]);
 
 function extractKeywords(text: string): string[] {
@@ -296,9 +345,7 @@ function extractKeywords(text: string): string[] {
 }
 
 function singularize(word: string): string {
-  if (word.endsWith('es') && word.length > 4) return word.slice(0, -2);
-  if (word.endsWith('s') && word.length > 3) return word.slice(0, -1);
-  return word;
+  return singularizeEs(word);
 }
 
 function findCategoryByQuery(categories: MenuCategory[], query: string): MenuCategory | undefined {
@@ -314,18 +361,19 @@ function findCategoryByQuery(categories: MenuCategory[], query: string): MenuCat
   );
   if (contained) return contained;
 
-  // 2. Token overlap (handling singular/plural: desayuno vs desayunos, bebida vs bebidas)
+  // 2. Fuzzy + phonetic token overlap (handles "dezaynos", "vevidas", "almuerzo", etc.)
   const queryTokens = extractKeywords(query).map(singularize);
   if (queryTokens.length === 0) return undefined;
 
   let best: { cat: MenuCategory; score: number } | null = null;
   for (const cat of categories) {
-    const catWords = normalizeText(`${cat.name} ${cat.subtitle || ''}`)
-      .split(/\s+/)
-      .map(singularize);
+    const nameWords = normalizeText(cat.name).split(/\s+/).map(singularize);
+    const subWords = normalizeText(cat.subtitle || '').split(/\s+/).map(singularize);
     let score = 0;
     for (const qt of queryTokens) {
-      if (catWords.some((cw) => cw === qt || cw.includes(qt) || qt.includes(cw))) {
+      if (nameWords.some((cw) => fuzzyTokenMatches(qt, cw))) {
+        score += 3;
+      } else if (subWords.some((sw) => fuzzyTokenMatches(qt, sw))) {
         score += 1;
       }
     }
@@ -347,12 +395,16 @@ function findAllDishesByQuery(dishes: Dish[], query: string): Dish[] {
 
   const scored: { dish: Dish; score: number }[] = [];
   for (const dish of dishes) {
-    const target = normalizeText(`${dish.name} ${dish.description} ${dish.tags.join(' ')}`);
-    const targetWords = target.split(/\s+/).map(singularize);
+    const nameWords = normalizeText(dish.name).split(/\s+/).map(singularize);
+    const targetWords = normalizeText(`${dish.name} ${dish.description} ${dish.tags.join(' ')}`)
+      .split(/\s+/)
+      .map(singularize);
     let score = 0;
     for (const tok of tokens) {
-      if (targetWords.some((tw) => tw === tok || (tok.length >= 4 && tw.includes(tok)))) {
-        score += normalizeText(dish.name).includes(tok) ? 2 : 1;
+      if (nameWords.some((nw) => fuzzyTokenMatches(tok, nw))) {
+        score += 3;
+      } else if (targetWords.some((tw) => fuzzyTokenMatches(tok, tw))) {
+        score += 1;
       }
     }
     if (score > 0) {
@@ -371,15 +423,17 @@ function findDishByFuzzyName(dishes: Dish[], query: string): Dish | undefined {
   const includes = dishes.find((d) => normalizeText(d.name).includes(normQuery));
   if (includes) return includes;
 
-  const tokens = extractKeywords(query).map(singularize);
+  const tokens = extractKeywords(query).map(singularize).filter((t) => !/^\d+$/.test(t));
   let best: { dish: Dish; score: number } | null = null;
   for (const dish of dishes) {
     const target = normalizeText(dish.name);
-    const words = target.split(/\s+/).map(singularize);
+    const words = target.split(/\s+/).map(singularize).filter((w) => w.length >= 2);
     let score = 0;
     for (const tok of tokens) {
-      if (words.some((w) => w === tok || (tok.length >= 4 && w.includes(tok)))) {
-        score += 1;
+      if (words.some((w) => w === tok)) {
+        score += 4;
+      } else if (words.some((w) => fuzzyTokenMatches(tok, w))) {
+        score += 2;
       }
     }
     if (score > 0 && (!best || score > best.score)) {
@@ -473,6 +527,23 @@ export function executeMcpTool(
     logTool(tenant, role, toolName, rawInput, false, msg);
     return { success: false, message: msg, mutated: false };
   }
+
+  const res = runValidatedMcpTool(tenant, restaurantId, role, toolName, rawInput, parsed.data);
+  if (res.mutated) {
+    persistTenantState(restaurantId);
+  }
+  return res;
+}
+
+function runValidatedMcpTool(
+  tenant: TenantState,
+  restaurantId: string,
+  role: Role,
+  toolName: McpToolName,
+  rawInput: Record<string, unknown>,
+  parsedData: unknown,
+): { success: boolean; message: string; data?: unknown; mutated: boolean } {
+  const parsed = { data: parsedData };
 
   switch (toolName) {
     case 'pausar_o_activar_plato': {
@@ -1209,7 +1280,11 @@ function executeSingleAdminClause(
   const norm = normalizeText(clause);
 
   // Business identity introspection for Owner Brain
-  if (norm.includes('mision') || norm.includes('vision') || norm.includes('valores del negocio')) {
+  if (
+    hasFuzzyTerm(norm, ['mision', 'vision']) ||
+    norm.includes('valores del negocio') ||
+    norm.includes('valores de la empresa')
+  ) {
     const bp = tenant.identity.businessProfile;
     return {
       reply: `Identidad de ${tenant.identity.siteConfig.heroTitle}:\n• Negocio: ${bp.businessType}\n• Misión: ${bp.mission}\n• Visión: ${bp.vision}\n• Valores: ${bp.values.join(' · ')}`,
@@ -1217,8 +1292,11 @@ function executeSingleAdminClause(
     };
   }
 
-  // A. Introspection queries (AI knows 100% of live page state)
-  if (norm.includes('que platos estan agotados') || norm.includes('cuales estan agotados') || norm === 'agotados') {
+  // A. Introspection queries (AI knows 100% of live page state, even with typos/slang)
+  if (
+    (norm.includes('agotad') && (norm.includes('que') || norm.includes('cual') || norm === 'agotados' || norm.includes('lista'))) ||
+    norm === 'agotado'
+  ) {
     const paused = tenant.dishes.filter((d) => !d.available);
     return {
       reply:
@@ -1229,7 +1307,12 @@ function executeSingleAdminClause(
     };
   }
 
-  if (norm.includes('cuantos platos') || norm.includes('resumen del menu') || norm.includes('resumen actual')) {
+  if (
+    norm.includes('cuantos platos') ||
+    norm.includes('resumen del menu') ||
+    norm.includes('resumen actual') ||
+    hasFuzzyTerm(norm, ['resumen menu', 'resumen carta', 'estado carta'])
+  ) {
     const active = tenant.dishes.filter((d) => d.available).length;
     return {
       reply: `Resumen en vivo: ${tenant.categories.length} categorías, ${tenant.dishes.length} platos (${active} disponibles), ${tenant.orders.length} pedidos y ${tenant.feedbacks.length} calificaciones/quejas.`,
@@ -1237,7 +1320,7 @@ function executeSingleAdminClause(
     };
   }
 
-  if (norm.includes('que colores') || norm.includes('paleta actual')) {
+  if (norm.includes('que colores') || norm.includes('paleta actual') || norm.includes('que color tiene')) {
     const p = tenant.identity.palette;
     return {
       reply: `Colores activos: Cabecera/Texto ${p.espresso}, Botones ${p.colonialGreen}, Promos ${p.terracotta}, Fondo ${p.cream}, Dorado ${p.toastedGold}.`,
@@ -1245,8 +1328,8 @@ function executeSingleAdminClause(
     };
   }
 
-  if (norm.includes('pedidos pendientes') || norm.includes('cuantos pedidos')) {
-    const pending = tenant.orders.filter((o) => o.status !== 'FINALIZADO');
+  if (norm.includes('pedidos pendientes') || norm.includes('cuantos pedidos') || norm.includes('cola de pedidos')) {
+    const pending = tenant.orders.filter((o) => o.status !== 'FINALIZADO' && o.status !== 'CANCELADO');
     return {
       reply:
         pending.length > 0
@@ -1256,30 +1339,36 @@ function executeSingleAdminClause(
     };
   }
 
-  if (norm.includes('quejas sin revisar') || norm.includes('calificaciones')) {
+  if (norm.includes('quejas sin revisar') || hasFuzzyTerm(norm, ['calificaciones', 'quejas'])) {
     const open = tenant.feedbacks.filter((f) => f.type === 'QUEJA' && f.status === 'NUEVO');
-    return {
-      reply: `Total reseñas: ${tenant.feedbacks.length}. Quejas sin revisar: ${open.length}.`,
-      mutated: false,
-    };
+    if (!norm.includes('marca')) {
+      return {
+        reply: `Total reseñas: ${tenant.feedbacks.length}. Quejas sin revisar: ${open.length}.`,
+        mutated: false,
+      };
+    }
   }
 
   // B. Rollback, Restore & Full Day Menu Replacement ("Otro día")
   if (
     norm.includes('otro dia') ||
+    (hasFuzzyTerm(norm, ['otro']) && hasFuzzyTerm(norm, ['dia'])) ||
     norm.includes('cambia todo el menu') ||
     norm.includes('cambia toda la carta') ||
     norm.includes('reemplaza todo el menu') ||
     norm.includes('renueva todo el menu') ||
     norm.includes('renueva toda la carta') ||
-    norm.includes('nuevo menu del dia')
+    norm.includes('nuevo menu del dia') ||
+    (hasFuzzyTerm(norm, ['cambia', 'renueva', 'reemplaza']) &&
+      hasFuzzyTerm(norm, ['todo', 'toda', 'completo']) &&
+      hasFuzzyTerm(norm, ['menu', 'carta']))
   ) {
     const preset =
-      norm.includes('ejecutivo') || norm.includes('almuerzo')
+      hasFuzzyTerm(norm, ['ejecutivo', 'almuerzo'])
         ? 'EJECUTIVO'
-        : norm.includes('tarde') || norm.includes('cafe') || norm.includes('reposteria')
+        : hasFuzzyTerm(norm, ['tarde', 'cafe', 'reposteria'])
           ? 'TARDE_CAFE'
-          : norm.includes('feriado')
+          : hasFuzzyTerm(norm, ['feriado'])
             ? 'FERIADO'
             : 'DOMINGO_LOJANO';
     const res = executeMcpTool(restaurantId, 'ADMIN', 'reemplazar_menu_completo', {
@@ -1289,14 +1378,18 @@ function executeSingleAdminClause(
     return { reply: res.message, mutated: res.mutated };
   }
 
-  if (norm.includes('restaura estado inicial') || norm.includes('restaurar carta inicial')) {
+  if (
+    norm.includes('restaura estado inicial') ||
+    norm.includes('restaurar carta inicial') ||
+    (hasFuzzyTerm(norm, ['restaura', 'reinicia', 'resetear']) && hasFuzzyTerm(norm, ['inicial', 'original', 'fabrica']))
+  ) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'restaurar_estado_inicial', {
       actor: 'Canal IA Dueño',
     });
     return { reply: res.message, mutated: res.mutated };
   }
 
-  if (norm.includes('deshacer') || norm.includes('revertir')) {
+  if (hasFuzzyTerm(norm, ['deshacer', 'revertir', 'deshaz', 'rebertir']) || norm.includes('vuelve atras')) {
     const stepsMatch = clause.match(/(\d+)/);
     const steps = stepsMatch ? Math.min(10, Math.max(1, parseInt(stepsMatch[1], 10))) : 1;
     const res = executeMcpTool(restaurantId, 'ADMIN', 'deshacer_ultimo_cambio', {
@@ -1307,7 +1400,7 @@ function executeSingleAdminClause(
   }
 
   // C. Extraer carta desde fotos
-  if (norm.includes('extrae') || norm.includes('importa') || norm.includes('carta fisica')) {
+  if (hasFuzzyTerm(norm, ['extrae', 'extraer', 'importa', 'carta fisica'])) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'extraer_carta_desde_fotos', {
       sourcePhoto: attachmentUrl,
       actor: 'Canal IA Dueño',
@@ -1317,31 +1410,40 @@ function executeSingleAdminClause(
 
   // D. Order / Feedback quick actions via chat
   if (
-    norm.includes('marca') &&
-    norm.includes('pedido') &&
-    (norm.includes('listo') ||
-      norm.includes('finalizado') ||
-      norm.includes('entregado') ||
-      norm.includes('preparacion'))
+    hasFuzzyTerm(norm, ['marca', 'pon', 'cambia', 'pasa']) &&
+    hasFuzzyTerm(norm, ['pedido', 'orden']) &&
+    hasFuzzyTerm(norm, ['listo', 'finalizado', 'entregado', 'preparacion', 'anulado', 'cancelado'])
   ) {
-    const latest = tenant.orders.find((o) => o.status !== 'FINALIZADO') || tenant.orders[0];
+    const latest =
+      tenant.orders.find((o) => o.status !== 'FINALIZADO' && o.status !== 'CANCELADO') ||
+      tenant.orders[0];
     if (!latest) return { reply: 'No hay pedidos registrados.', mutated: false };
-    if (norm.includes('finalizado') || norm.includes('entregado')) {
+    if (latest.status === 'FINALIZADO' || latest.status === 'CANCELADO') {
+      return {
+        reply: `El pedido ${latest.id} ya estaba cerrado como ${latest.status}.`,
+        mutated: false,
+      };
+    }
+    if (hasFuzzyTerm(norm, ['anulado', 'cancelado', 'cancela', 'anula'])) {
+      latest.status = 'CANCELADO';
+    } else if (hasFuzzyTerm(norm, ['finalizado', 'entregado'])) {
       latest.status = 'FINALIZADO';
       latest.finalizedAt = new Date().toISOString();
     } else {
-      latest.status = norm.includes('listo') ? 'LISTO' : 'EN_PREPARACION';
+      latest.status = hasFuzzyTerm(norm, ['listo']) ? 'LISTO' : 'EN_PREPARACION';
     }
+    persistTenantState(restaurantId);
     return { reply: `Pedido ${latest.id} actualizado a ${latest.status}.`, mutated: true };
   }
 
-  if (norm.includes('marca') && norm.includes('quejas') && norm.includes('revisad')) {
+  if (hasFuzzyTerm(norm, ['marca', 'pon']) && hasFuzzyTerm(norm, ['quejas', 'resenas']) && hasFuzzyTerm(norm, ['revisado', 'revisadas'])) {
     tenant.feedbacks.forEach((f) => (f.status = 'REVISADO'));
+    persistTenantState(restaurantId);
     return { reply: 'Todas las calificaciones y quejas marcadas como revisadas.', mutated: true };
   }
 
   // E. Cambiar colores o temas (BEFORE background media so "color fondo" is not mistaken for background image)
-  if (norm.includes('tema nocturno') || norm.includes('tema oscuro')) {
+  if (norm.includes('tema nocturno') || norm.includes('tema oscuro') || norm.includes('modo oscuro')) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_color_pagina', {
       espresso: '#18181B',
       colonialGreen: '#0F766E',
@@ -1359,12 +1461,12 @@ function executeSingleAdminClause(
     });
     return { reply: res.message, mutated: res.mutated };
   }
-  if (norm.includes('color') || norm.includes('paleta')) {
+  if (hasFuzzyTerm(norm, ['color', 'paleta', 'tema'])) {
     const hexMatch = clause.match(/#[0-9A-Fa-f]{6}/);
     let colorHex = hexMatch?.[0];
     if (!colorHex) {
       for (const [name, hex] of Object.entries(COLOR_MAP)) {
-        if (norm.includes(name)) {
+        if (norm.includes(name) || hasFuzzyTerm(norm, [name])) {
           colorHex = hex;
           break;
         }
@@ -1374,18 +1476,18 @@ function executeSingleAdminClause(
       return { reply: 'Indica un color (ej. verde, vino, azul, #6B1D2F).', mutated: false };
     }
     const input: Record<string, unknown> = { actor: 'Canal IA Dueño' };
-    if (norm.includes('fondo') || norm.includes('crema')) input.cream = colorHex;
-    else if (norm.includes('dorado')) input.toastedGold = colorHex;
-    else if (norm.includes('promo') || norm.includes('terracota') || norm.includes('secundario')) input.terracotta = colorHex;
-    else if (norm.includes('texto') || norm.includes('titulo') || norm.includes('cabecera')) input.espresso = colorHex;
+    if (hasFuzzyTerm(norm, ['fondo', 'crema'])) input.cream = colorHex;
+    else if (hasFuzzyTerm(norm, ['dorado'])) input.toastedGold = colorHex;
+    else if (hasFuzzyTerm(norm, ['promo', 'terracota', 'secundario'])) input.terracotta = colorHex;
+    else if (hasFuzzyTerm(norm, ['texto', 'titulo', 'cabecera'])) input.espresso = colorHex;
     else input.colonialGreen = colorHex;
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_color_pagina', input);
     return { reply: res.message, mutated: res.mutated };
   }
 
   // F. Cambiar fondo (imagen o video)
-  if (norm.includes('fondo') || norm.includes('background') || norm.includes('portada')) {
-    if (norm.includes('quita el fondo de pagina') || norm.includes('sin fondo de pagina')) {
+  if (hasFuzzyTerm(norm, ['fondo', 'background', 'portada']) && !norm.includes('quita el plato')) {
+    if (norm.includes('quita el fondo') || norm.includes('sin fondo de pagina')) {
       const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_fondo_pagina', {
         target: 'page',
         mediaType: 'image',
@@ -1398,13 +1500,13 @@ function executeSingleAdminClause(
     const resolvedUrl =
       attachmentUrl ||
       urlMatch?.[0] ||
-      (norm.includes('patio')
+      (hasFuzzyTerm(norm, ['patio'])
         ? '/media/AmbienteCentral3.png'
-        : norm.includes('fachada') || norm.includes('entrada')
+        : hasFuzzyTerm(norm, ['fachada', 'entrada'])
           ? '/media/Entrada%20al%20negocio.png'
-          : norm.includes('salon') || norm.includes('guitarra')
+          : hasFuzzyTerm(norm, ['salon', 'guitarra'])
             ? '/media/Ambiente5.png'
-            : norm.includes('galeria') || norm.includes('arte')
+            : hasFuzzyTerm(norm, ['galeria', 'arte'])
               ? '/media/Ambiente1.png'
               : norm.includes('video')
                 ? 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4'
@@ -1423,45 +1525,92 @@ function executeSingleAdminClause(
     return { reply: res.message, mutated: res.mutated };
   }
 
-  // G. Cambiar textos y horarios de la página
+  // G. Cambiar textos y horarios de la página (use exact stem for "boton" so "bolon" never collides)
+  const hasExplicitTextField =
+    hasFuzzyTerm(norm, ['titulo', 'eslogan', 'slogan', 'direccion', 'horario', 'esencia']) ||
+    /\bboton\b/.test(norm);
   if (
-    norm.includes('titulo') ||
-    norm.includes('eslogan') ||
-    norm.includes('slogan') ||
-    norm.includes('direccion') ||
-    norm.includes('horario') ||
-    norm.includes('esencia') ||
-    norm.includes('boton')
+    hasExplicitTextField &&
+    !hasFuzzyTerm(norm, ['agoto', 'acabo', 'pausa', 'activa', 'habilita'])
   ) {
-    const valueMatch = clause.match(/:\s*(.+)$/) || clause.match(/\ba\s+(.+)$/i);
-    const newText = valueMatch?.[1]?.replace(/^["]+|["]+$/g, '').trim();
+    const valueMatch =
+      clause.match(/:\s*(.+)$/) ||
+      clause.match(/\ba\s+(.+)$/i) ||
+      clause.match(/(?:eslogan|slogan|titulo|direccion|horario|esencia|boton)\s+["']?(.+?)["']?$/i);
+    const newText = valueMatch?.[1]?.replace(/^["']+|["']+$/g, '').trim();
     if (!newText) {
       return { reply: 'Indica el nuevo texto después de ":" o "a".', mutated: false };
     }
     const input: Record<string, unknown> = { actor: 'Canal IA Dueño' };
     if (norm.includes('destacad')) input.featuredTitle = newText;
-    else if (norm.includes('menu') && norm.includes('titulo')) input.menuTitle = newText;
-    else if (norm.includes('titulo') || norm.includes('nombre')) input.heroTitle = newText;
-    else if (norm.includes('eslogan') || norm.includes('slogan')) input.tagline = newText;
-    else if (norm.includes('direccion')) input.address = newText;
-    else if (norm.includes('esencia')) input.essence = newText;
-    else if (norm.includes('boton')) input.orderButtonLabel = newText;
-    else if (norm.includes('desayuno')) input.breakfastHours = newText;
-    else if (norm.includes('cafeteria')) input.cafeteriaHours = newText;
+    else if (norm.includes('menu') && hasFuzzyTerm(norm, ['titulo'])) input.menuTitle = newText;
+    else if (hasFuzzyTerm(norm, ['titulo', 'nombre'])) input.heroTitle = newText;
+    else if (hasFuzzyTerm(norm, ['eslogan', 'slogan'])) input.tagline = newText;
+    else if (hasFuzzyTerm(norm, ['direccion'])) input.address = newText;
+    else if (hasFuzzyTerm(norm, ['esencia'])) input.essence = newText;
+    else if (/\bboton\b/.test(norm)) input.orderButtonLabel = newText;
+    else if (hasFuzzyTerm(norm, ['desayuno'])) input.breakfastHours = newText;
+    else if (hasFuzzyTerm(norm, ['cafeteria'])) input.cafeteriaHours = newText;
     else input.tagline = newText;
 
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_texto_pagina', input);
     return { reply: res.message, mutated: res.mutated };
   }
 
-  // H. Bulk category ops & Category CRUD (only when NOT adding/modifying/moving a dish)
+  // H. Bulk category ops & Category CRUD (also catches "% descuento/sube/baja" on category without saying "categoria")
+  const hasCategoryWord = hasFuzzyTerm(norm, ['categoria', 'seccion']);
   const isDishCommand =
     /\bplato\b/.test(norm) ||
-    /\bmueve\b/.test(norm) ||
-    (/\b(agrega|anade)\b/.test(norm) && !/^(agrega|crea|nueva)\s+(una\s+)?categoria\b/.test(norm));
+    hasFuzzyTerm(norm, ['mueve']) ||
+    (hasFuzzyTerm(norm, ['agrega', 'anade']) && !hasCategoryWord);
 
-  if (/\bcategoria\b/.test(norm) && !isDishCommand) {
-    if (norm.includes('pausa toda') || norm.includes('agota toda')) {
+  const pctBulkMatch = clause.match(/(-?\d+(?:[.,]\d+)?)\s*%/);
+  const matchedCatForBulk = findCategoryByQuery(tenant.categories, clause);
+  const queryKeywordsForBulk = extractKeywords(clause).map(singularize);
+  const catNameTokens = matchedCatForBulk
+    ? normalizeText(matchedCatForBulk.name).split(/\s+/).map(singularize).filter((w) => w.length >= 3)
+    : [];
+  const directlyTargetsCategoryName =
+    matchedCatForBulk !== undefined &&
+    queryKeywordsForBulk.some((qt) => catNameTokens.some((cw) => fuzzyTokenMatches(qt, cw))) &&
+    queryKeywordsForBulk.length <= 3;
+
+  if (
+    pctBulkMatch &&
+    matchedCatForBulk &&
+    hasFuzzyTerm(norm, ['descuento', 'sube', 'baja', 'ajusta', 'rebaja', 'aumenta', 'subele', 'bajale']) &&
+    (hasCategoryWord || directlyTargetsCategoryName || !findDishByFuzzyName(tenant.dishes, clause))
+  ) {
+    let delta = parseFloat(pctBulkMatch[1].replace(',', '.'));
+    if (hasFuzzyTerm(norm, ['descuento', 'baja', 'rebaja', 'bajale'])) delta = -Math.abs(delta);
+    const res = executeMcpTool(restaurantId, 'ADMIN', 'operacion_masiva_categoria', {
+      categoryId: matchedCatForBulk.id,
+      action: 'AJUSTAR_PRECIO_PORCENTAJE',
+      percentDelta: delta,
+      actor: 'Canal IA Dueño',
+    });
+    return { reply: res.message, mutated: res.mutated };
+  }
+
+  if (
+    matchedCatForBulk &&
+    !isDishCommand &&
+    ((hasFuzzyTerm(norm, ['pausa', 'agota', 'desactiva', 'oculta']) &&
+      hasFuzzyTerm(norm, ['toda', 'todos', 'todo', 'categoria', 'seccion'])) ||
+      (hasFuzzyTerm(norm, ['activa', 'habilita', 'abre']) &&
+        hasFuzzyTerm(norm, ['toda', 'todos', 'todo', 'categoria', 'seccion'])))
+  ) {
+    const isActivating = hasFuzzyTerm(norm, ['activa', 'habilita', 'abre']);
+    const res = executeMcpTool(restaurantId, 'ADMIN', 'operacion_masiva_categoria', {
+      categoryId: matchedCatForBulk.id,
+      action: isActivating ? 'ACTIVAR' : 'PAUSAR',
+      actor: 'Canal IA Dueño',
+    });
+    return { reply: res.message, mutated: res.mutated };
+  }
+
+  if (hasCategoryWord && !isDishCommand) {
+    if (hasFuzzyTerm(norm, ['pausa', 'agota'])) {
       const cat = findCategoryByQuery(tenant.categories, clause);
       if (!cat) return { reply: 'No encontré esa categoría.', mutated: false };
       const res = executeMcpTool(restaurantId, 'ADMIN', 'operacion_masiva_categoria', {
@@ -1471,7 +1620,7 @@ function executeSingleAdminClause(
       });
       return { reply: res.message, mutated: res.mutated };
     }
-    if (norm.includes('activa toda')) {
+    if (hasFuzzyTerm(norm, ['activa', 'habilita'])) {
       const cat = findCategoryByQuery(tenant.categories, clause);
       if (!cat) return { reply: 'No encontré esa categoría.', mutated: false };
       const res = executeMcpTool(restaurantId, 'ADMIN', 'operacion_masiva_categoria', {
@@ -1481,21 +1630,7 @@ function executeSingleAdminClause(
       });
       return { reply: res.message, mutated: res.mutated };
     }
-    const pctMatch = clause.match(/(-?\d+(?:\.\d+)?)\s*%/);
-    if (pctMatch && (norm.includes('descuento') || norm.includes('sube') || norm.includes('baja') || norm.includes('ajusta'))) {
-      const cat = findCategoryByQuery(tenant.categories, clause);
-      if (!cat) return { reply: 'No encontré esa categoría.', mutated: false };
-      let delta = parseFloat(pctMatch[1]);
-      if (norm.includes('descuento') || norm.includes('baja')) delta = -Math.abs(delta);
-      const res = executeMcpTool(restaurantId, 'ADMIN', 'operacion_masiva_categoria', {
-        categoryId: cat.id,
-        action: 'AJUSTAR_PRECIO_PORCENTAJE',
-        percentDelta: delta,
-        actor: 'Canal IA Dueño',
-      });
-      return { reply: res.message, mutated: res.mutated };
-    }
-    if (norm.includes('elimina') || norm.includes('borra')) {
+    if (hasFuzzyTerm(norm, ['elimina', 'borra'])) {
       const cat = findCategoryByQuery(tenant.categories, clause);
       if (!cat) return { reply: 'No encontré esa categoría para eliminar.', mutated: false };
       const res = executeMcpTool(restaurantId, 'ADMIN', 'eliminar_categoria', {
@@ -1504,7 +1639,7 @@ function executeSingleAdminClause(
       });
       return { reply: res.message, mutated: res.mutated };
     }
-    if (norm.includes('renombra') || norm.includes('cambia') || norm.includes('modifica')) {
+    if (hasFuzzyTerm(norm, ['renombra', 'cambia', 'modifica'])) {
       const parts = clause.split(/\s+a\s+|\s*:\s*/i);
       if (parts.length >= 2) {
         const cat = findCategoryByQuery(tenant.categories, parts[0]);
@@ -1520,7 +1655,7 @@ function executeSingleAdminClause(
       }
     }
     const catName = clause
-      .replace(/^(agrega|crea|nueva|anade|añade)\s*(una\s+)?categor[ií]a\s*[:\-]?\s*/i, '')
+      .replace(/^(agrega|crea|nueva|anade|añade|pon)\s*(una\s+)?(?:categor[ií]a|kategor[ií]a|secci[oó]n)\s*[:\-]?\s*/i, '')
       .trim();
     if (catName.length >= 2) {
       const res = executeMcpTool(restaurantId, 'ADMIN', 'agregar_categoria', {
@@ -1532,7 +1667,9 @@ function executeSingleAdminClause(
   }
 
   // I. Promoción del día
-  if (norm.includes('desactiva la promo') || norm.includes('oculta la promo')) {
+  if (
+    (hasFuzzyTerm(norm, ['desactiva', 'oculta', 'quita']) && hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta']))
+  ) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_promocion_dia', {
       title: tenant.promo.title,
       description: tenant.promo.description,
@@ -1542,9 +1679,9 @@ function executeSingleAdminClause(
     });
     return { reply: res.message, mutated: res.mutated };
   }
-  if (norm.includes('promo') || norm.includes('promocion') || norm.includes('oferta')) {
+  if (hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta'])) {
     const clean = clause
-      .replace(/^(pon|crea|actualiza|cambia|nueva)?\s*(la\s+)?(promo(cion|ción)?(\s+del\s+d[ií]a)?\s*[:\-]?\s*)/i, '')
+      .replace(/^(?:pon|crea|actualiza|cambia|nueva|mete)?\s*(?:la\s+|una\s+|un\s+)?(?:promo(?:cion|ción|sion)?(?:\s+del\s+d[ií]a)?|oferta)\s*[:\-]?\s*/i, '')
       .trim();
     const [titlePart, descPart] = clean.split('|').map((s) => s.trim());
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_promocion_dia', {
@@ -1558,12 +1695,16 @@ function executeSingleAdminClause(
   }
 
   // J. Featured dish toggle
-  if (norm.includes('destaca') || norm.includes('quita de destacados')) {
-    const dish = findDishByFuzzyName(tenant.dishes, clause.replace(/(destaca|quita de destacados|el|la|plato|a)/gi, ' '));
+  if (hasFuzzyTerm(norm, ['destaca', 'destacado', 'destacados']) && !hasFuzzyTerm(norm, ['agrega', 'nuevo'])) {
+    const dish = findDishByFuzzyName(
+      tenant.dishes,
+      clause.replace(/(destaca|destaka|quita|saca|de destacados|del|de|el|la|plato|a)/gi, ' '),
+    );
     if (dish) {
+      const removing = hasFuzzyTerm(norm, ['quita', 'saca', 'no']);
       const res = executeMcpTool(restaurantId, 'ADMIN', 'modificar_plato', {
         dishId: dish.id,
-        featured: !norm.includes('quita'),
+        featured: !removing,
         actor: 'Canal IA Dueño',
       });
       return { reply: res.message, mutated: res.mutated };
@@ -1571,8 +1712,15 @@ function executeSingleAdminClause(
   }
 
   // K. Modify dish description / photo / video / move category / rename
-  if (norm.includes('descripcion de') || norm.includes('renombra el plato') || norm.includes('mueve el plato') || norm.includes('foto a') || norm.includes('video a')) {
-    if (norm.includes('descripcion de')) {
+  if (
+    norm.includes('descripcion de') ||
+    norm.includes('renombra el plato') ||
+    norm.includes('mueve el plato') ||
+    norm.includes('foto a') ||
+    norm.includes('video a') ||
+    (hasFuzzyTerm(norm, ['renombra', 'mueve', 'descripcion']) && findDishByFuzzyName(tenant.dishes, clause))
+  ) {
+    if (hasFuzzyTerm(norm, ['descripcion'])) {
       const [left, right] = clause.split(/:\s*|\s+a\s+/i);
       const dish = findDishByFuzzyName(tenant.dishes, left.replace(/cambia|modifica|la|descripcion|de/gi, ' '));
       if (dish && right) {
@@ -1584,9 +1732,9 @@ function executeSingleAdminClause(
         return { reply: res.message, mutated: res.mutated };
       }
     }
-    if (norm.includes('renombra el plato')) {
-      const [left, right] = clause.split(/\s+a\s+/i);
-      const dish = findDishByFuzzyName(tenant.dishes, left.replace(/renombra el plato/gi, ' '));
+    if (hasFuzzyTerm(norm, ['renombra'])) {
+      const [left, right] = clause.split(/\s+a\s+|\s*:\s*/i);
+      const dish = findDishByFuzzyName(tenant.dishes, left.replace(/renombra|el|plato/gi, ' '));
       if (dish && right) {
         const res = executeMcpTool(restaurantId, 'ADMIN', 'modificar_plato', {
           dishId: dish.id,
@@ -1596,9 +1744,9 @@ function executeSingleAdminClause(
         return { reply: res.message, mutated: res.mutated };
       }
     }
-    if (norm.includes('mueve el plato')) {
-      const [left, right] = clause.split(/\s+a\s+/i);
-      const dish = findDishByFuzzyName(tenant.dishes, left.replace(/mueve el plato/gi, ' '));
+    if (hasFuzzyTerm(norm, ['mueve'])) {
+      const [left, right] = clause.split(/\s+a\s+|\s+para\s+/i);
+      const dish = findDishByFuzzyName(tenant.dishes, left.replace(/mueve|el|plato/gi, ' '));
       const cat = findCategoryByQuery(tenant.categories, right || '');
       if (dish && cat) {
         const res = executeMcpTool(restaurantId, 'ADMIN', 'modificar_plato', {
@@ -1611,9 +1759,15 @@ function executeSingleAdminClause(
     }
   }
 
-  // L. Eliminar plato
-  if (norm.includes('elimina') || norm.includes('borra') || norm.includes('quita')) {
-    const query = clause.replace(/(elimina|borra|quita|el|la|plato|de la carta)/gi, ' ').trim();
+  // L. Eliminar plato (guard against ADD commands and require explicit delete stem so "Mora"/"Bola" never trigger "borra")
+  const isAddingDish =
+    hasFuzzyTerm(norm, ['agrega', 'anade', 'mete']) || norm.includes('nuevo plato') || norm.includes('plato nuevo');
+  if (
+    !isAddingDish &&
+    /\b(elimina|eliminar|borra|borrar|quita|quitar|kita|kitar|saca|remueve|remover)\b/.test(norm) &&
+    !norm.includes('destacad')
+  ) {
+    const query = clause.replace(/(elimina|eliminar|borra|borrar|quita|quitar|kita|kitar|saca|el|la|plato|de la carta)/gi, ' ').trim();
     const dish = findDishByFuzzyName(tenant.dishes, query);
     if (dish) {
       const res = executeMcpTool(restaurantId, 'ADMIN', 'eliminar_plato', {
@@ -1624,15 +1778,15 @@ function executeSingleAdminClause(
     }
   }
 
-  // M. Agregar plato (soporta categoría explícita, descripción, foto o video)
-  if (/\b(agrega|anade)\b/.test(norm) || norm.includes('nuevo plato')) {
-    const dollarPriceMatch = clause.match(/\$\s*(\d+(?:[.,]\d{1,2})?)/);
-    const barePriceMatch = clause.match(/(?:^|\s)(\d+(?:[.,]\d{1,2})?)(?:\s|$)/);
+  // M. Agregar plato (soporta categoría explícita, descripción, foto o video y frases desordenadas)
+  if (isAddingDish) {
+    const dollarPriceMatch = clause.match(/\$\s*(-?\d+(?:[.,]\d{1,2})?)/);
+    const barePriceMatch = clause.match(/(?:^|\s|vale\s+|cuesta\s+|a\s+)(-?\d+(?:[.,]\d{1,2})?)(?:\s*(?:dolares|dolar|usd))?(?:\s|$)/i);
     const priceMatch = dollarPriceMatch || barePriceMatch;
     const price = priceMatch ? parseFloat(priceMatch[1].replace(',', '.')) : 4.5;
 
     let categoryId = tenant.categories[1]?.id || tenant.categories[0].id;
-    const catMatch = clause.match(/\ben\s+categor[ií]a\s+([^,|.;]+)/i);
+    const catMatch = clause.match(/\ben\s+(?:categor[ií]a|kategor[ií]a|secci[oó]n)?\s*([^,|.;]+)/i);
     if (catMatch) {
       const cat = findCategoryByQuery(tenant.categories, catMatch[1]);
       if (cat) categoryId = cat.id;
@@ -1647,12 +1801,14 @@ function executeSingleAdminClause(
     const isVideo = attachmentType === 'video' || (mediaUrl ? /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl) : false);
 
     const cleanedName = clause
-      .replace(/^(agrega|anade|añade|pon|crea)\s*(un\s+)?(plato\s+nuevo|plato)?\s*[:\-]?\s*/i, '')
-      .replace(/\ben\s+categor[ií]a\s+[^,|.;]+/gi, '')
+      .replace(/^(agrega|anade|añade|pon|crea|mete|quiero\s+poner)\s*(un\s+)?(plato\s+nuevo|plato)?\s*[:\-]?\s*/i, '')
+      .replace(/\ben\s+(?:categor[ií]a|kategor[ií]a|secci[oó]n)\s+[^,|.;]+/gi, '')
       .replace(/\bdesc(?:ripci[oó]n)?\s*:\s*[^|]+/gi, '')
       .replace(/https?:\/\/\S+|\/media\/\S+/gi, '')
-      .replace(/\$\s*\d+(?:[.,]\d{1,2})?/g, '')
-      .replace(/(?<![A-Za-zÀ-ÿ])(a|en|por|precio|con foto|con video|destacado)(?![A-Za-zÀ-ÿ])/gi, ' ')
+      .replace(/\$\s*-?\d+(?:[.,]\d{1,2})?/g, '')
+      .replace(/\b(vale|cuesta|precio|dolares|dolar|usd)\b/gi, ' ')
+      .replace(/(?:^|\s)-?\d+(?:[.,]\d{1,2})?(?:\s|$)/g, ' ')
+      .replace(/(?<![A-Za-zÀ-ÿ])(a|en|por|con foto|con video|destacado)(?![A-Za-zÀ-ÿ])/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -1664,7 +1820,7 @@ function executeSingleAdminClause(
       categoryId,
       photo: !isVideo ? mediaUrl : undefined,
       video: isVideo ? mediaUrl : undefined,
-      featured: norm.includes('destacado'),
+      featured: hasFuzzyTerm(norm, ['destacado', 'destaca']),
       allergens: [],
       tags: ['Nuevo'],
       actor: 'Canal IA Dueño',
@@ -1672,13 +1828,13 @@ function executeSingleAdminClause(
     return { reply: res.message, mutated: res.mutated };
   }
 
-  // N. Actualizar precio (% o monto exacto)
-  const pctDishMatch = clause.match(/(-?\d+(?:\.\d+)?)\s*%/);
-  if (pctDishMatch && (norm.includes('sube') || norm.includes('baja') || norm.includes('descuento'))) {
+  // N. Actualizar precio (% o monto exacto, incluso frases desordenadas/typos: "ponle a 2 dolares la sesina", "kambia presio humta a 2,50")
+  const pctDishMatch = clause.match(/(-?\d+(?:[.,]\d+)?)\s*%/);
+  if (pctDishMatch && hasFuzzyTerm(norm, ['sube', 'baja', 'descuento', 'subele', 'bajale', 'aumenta', 'rebaja'])) {
     const dish = findDishByFuzzyName(tenant.dishes, clause);
     if (dish) {
-      let pct = parseFloat(pctDishMatch[1]);
-      if (norm.includes('baja') || norm.includes('descuento')) pct = -Math.abs(pct);
+      let pct = parseFloat(pctDishMatch[1].replace(',', '.'));
+      if (hasFuzzyTerm(norm, ['baja', 'descuento', 'bajale', 'rebaja'])) pct = -Math.abs(pct);
       const newPrice = Math.max(0.25, Number((dish.price * (1 + pct / 100)).toFixed(2)));
       const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_precio', {
         dishId: dish.id,
@@ -1689,20 +1845,21 @@ function executeSingleAdminClause(
     }
   }
 
-  const priceMatch = clause.match(/(?:a|en|por)\s*\$?\s*(\d+(?:[.,]\d{1,2})?)|\$(\d+(?:[.,]\d{1,2})?)/i);
-  if (
-    priceMatch &&
-    (norm.includes('baja') ||
-      norm.includes('sube') ||
-      norm.includes('precio') ||
-      norm.includes('cambia') ||
-      norm.includes('pon'))
-  ) {
-    const rawNum = priceMatch[1] || priceMatch[2];
+  const priceMatch =
+    clause.match(/\$\s*(-?\d+(?:[.,]\d{1,2})?)/i) ||
+    clause.match(/(?:a|en|por|vale|cuesta|precio)\s*(-?\d+(?:[.,]\d{1,2})?)/i) ||
+    clause.match(/\b(\d+(?:[.,]\d{1,2})?)\s*(?:dolares|dolar|usd)\b/i) ||
+    clause.match(/\b(\d+(?:[.,]\d{1,2})?)\b/);
+
+  const hasPriceVerb = hasFuzzyTerm(norm, [
+    'baja', 'bajale', 'sube', 'subele', 'precio', 'cambia', 'actualiza', 'pon', 'ponle', 'cuesta', 'vale', 'deja',
+  ]);
+  if (priceMatch && hasPriceVerb) {
+    const rawNum = priceMatch[1];
     const newPrice = parseFloat(rawNum.replace(',', '.'));
     const dishQuery = clause
-      .replace(/(baja|sube|cambia|actualiza|pon|el precio de|la|el|los|las)/gi, ' ')
-      .replace(/(?:a|en|por)?\s*\$?\s*\d+(?:[.,]\d{1,2})?/gi, ' ')
+      .replace(/(baja|bajale|sube|subele|cambia|kambia|kmbia|actualiza|pon|ponle|deja|el|la|los|las|precio|presio|de|del|cuesta|vale|dolares|dolar|usd)/gi, ' ')
+      .replace(/(?:a|en|por)?\s*\$?\s*-?\d+(?:[.,]\d{1,2})?/gi, ' ')
       .trim();
     const dish = findDishByFuzzyName(tenant.dishes, dishQuery);
     if (dish) {
@@ -1715,23 +1872,21 @@ function executeSingleAdminClause(
     }
   }
 
-  // O. Pausar o activar plato
+  // O. Pausar o activar plato (incluye errores humanos: "se akbo el tmal", "ya no ay humta", "bolvio el tmal")
   const shouldPause =
-    norm.includes('acabo') ||
-    norm.includes('agoto') ||
-    norm.includes('pausa') ||
+    hasFuzzyTerm(norm, ['acabo', 'agoto', 'termino', 'pausa', 'desactiva', 'oculta']) ||
     norm.includes('no hay') ||
-    norm.includes('desactiva');
+    norm.includes('no queda') ||
+    norm.includes('sin stock');
   const shouldActivate =
-    norm.includes('activa') ||
-    norm.includes('volvio') ||
+    hasFuzzyTerm(norm, ['activa', 'volvio', 'habilita', 'disponible', 'regreso']) ||
     norm.includes('hay de nuevo') ||
-    norm.includes('habilita');
+    norm.includes('ya hay');
 
   if (shouldPause || shouldActivate) {
     const dishQuery = clause
       .replace(
-        /(se\s+acabo|se\s+agot[oó]|pausa|desactiva|no\s+hay|activa|habilita|volvi[oó]|por\s+hoy|el|la|los|las)/gi,
+        /(se\s+acabo|se\s+akbo|se\s+agoto|se\s+termino|ya\s+no\s+hay|ya\s+no\s+ay|no\s+hay|no\s+ay|no\s+queda|pausa|pausaa+|desactiva|desaktiva|oculta|activa|habilita|volvio|bolvio|ya\s+hay|por\s+hoy|x\s+oi|el|la|los|las|plato)/gi,
         ' ',
       )
       .trim();
@@ -1771,9 +1926,11 @@ export function processChatWebhook(
   }
 
   // Isolated Brain 2: Owner Business Management Session
-  // Support compound owner instructions separated by ";" or ", <verb>"
+  // Support compound owner instructions separated by ";", " y tambien ", " ademas ", or ", <verb>"
   const clauses = message
-    .split(/\s*;\s*|\s*,\s+(?=(?:agrega|crea|pon|cambia|modifica|elimina|borra|pausa|activa|sube|baja|destaca|quita|aplica|extrae|deshaz|marca|renombra|mueve)\b)/i)
+    .split(
+      /\s*;\s*|\s+(?:y\s+adem[aá]s|y\s+tambi[eé]n|adem[aá]s|y\s+luego)\s+|\s*,\s+(?=(?:agrega|crea|pon|ponle|cambia|kambia|kmbia|modifica|elimina|borra|pausa|agota|activa|sube|baja|bajale|subele|destaca|quita|kita|aplica|extrae|deshaz|deshacer|desaser|marca|renombra|mueve|se\s+acabo|se\s+akbo|ya\s+no)\b)/i,
+    )
     .map((c) => c.trim())
     .filter(Boolean);
 

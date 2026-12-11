@@ -1,4 +1,5 @@
 const OWNER_TOKEN_STORAGE_KEY = 'casona_owner_token';
+const API_BASE_OVERRIDE_KEY = 'casona_api_base_override';
 
 function normalizeOrigin(raw: string | undefined): string {
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
@@ -18,8 +19,52 @@ export function getAppTarget(): AppTarget {
   return 'both';
 }
 
+export function getApiBaseOverride(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const param = new URLSearchParams(window.location.search).get('api');
+    if (param !== null) {
+      const normalized = normalizeOrigin(param);
+      if (normalized) {
+        window.localStorage.setItem(API_BASE_OVERRIDE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(API_BASE_OVERRIDE_KEY);
+      }
+      return normalized;
+    }
+    return normalizeOrigin(window.localStorage.getItem(API_BASE_OVERRIDE_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+export function setApiBaseOverride(url: string): string {
+  const normalized = normalizeOrigin(url);
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(API_BASE_OVERRIDE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(API_BASE_OVERRIDE_KEY);
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return normalized;
+}
+
 export function getApiBaseUrl(): string {
+  const override = getApiBaseOverride();
+  if (override) return override;
   return normalizeOrigin(import.meta.env.VITE_API_BASE_URL);
+}
+
+export function getConnectedBackendLabel(): string {
+  const base = getApiBaseUrl();
+  if (base) return base;
+  if (typeof window !== 'undefined') return window.location.origin;
+  return 'Servidor local';
 }
 
 export function getCustomerAppPublicUrl(): string {
