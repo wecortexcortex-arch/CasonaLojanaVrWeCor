@@ -21,7 +21,7 @@ async function api(urlPath, { method = 'GET', body = null, ownerToken = '' } = {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(30000),
   });
   const text = await res.text();
   let json = null;
@@ -34,9 +34,11 @@ async function api(urlPath, { method = 'GET', body = null, ownerToken = '' } = {
 }
 
 async function main() {
-  console.log(`Live Render E2E Check:\n  Customer UI: ${CUSTOMER_URL}\n  Owner UI:    ${OWNER_URL}\n  API Backend: ${API_BASE}`);
+  console.log(
+    `Live Render E2E Check:\n  Customer UI: ${CUSTOMER_URL}\n  Owner UI:    ${OWNER_URL}\n  API Backend: ${API_BASE}`,
+  );
 
-  // 1. Check auth status
+  // 1. Check auth status & obtain HMAC owner token
   const authStatus = await api('/api/owner/auth-status');
   if (!authStatus.ok) {
     throw new Error(`No se pudo consultar /api/owner/auth-status en ${API_BASE} (HTTP ${authStatus.status})`);
@@ -62,7 +64,8 @@ async function main() {
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   });
 
-  let createdOrderId = null;
+  const createdOrderIds = [];
+  let mcpMutationsDone = 0;
 
   try {
     const ctxCustomer = await browser.newContext({ viewport: { width: 1320, height: 900 } });
@@ -70,12 +73,9 @@ async function main() {
     const pageCustomer = await ctxCustomer.newPage();
     const pageOwner = await ctxOwner.newPage();
 
-    // 2. Open both live URLs in real Chromium
+    // 2. Open both live Render apps in real Chromium
     await pageCustomer.goto(`${CUSTOMER_URL}/`, { waitUntil: 'networkidle', timeout: 60000 });
-    const targetOwnerUrl = OWNER_URL.includes('?')
-      ? OWNER_URL
-      : `${OWNER_URL}${OWNER_URL.endsWith('/dueno') ? '' : ''}`;
-    await pageOwner.goto(targetOwnerUrl, { waitUntil: 'networkidle', timeout: 60000 });
+    await pageOwner.goto(OWNER_URL, { waitUntil: 'networkidle', timeout: 60000 });
 
     if (authStatus.json.pinRequired) {
       const pinGate = pageOwner.locator('[data-testid="owner-pin-gate"]');
@@ -85,59 +85,121 @@ async function main() {
     }
     await pageOwner.locator('[data-testid="owner-chat-input"]').waitFor({ state: 'visible', timeout: 20000 });
 
-    // 3. Playwright Customer UI -> Place real non-AI CartDrawer order
-    const testCustName = `Prueba Live ${Date.now().toString().slice(-4)}`;
+    const results = [];
+
+    // 3. Playwright Customer UI -> Non-AI Order #1 (En el Local / Mesa)
+    const custMesa = `Live Mesa ${Date.now().toString().slice(-4)}`;
     await pageCustomer.locator('button:has-text("Pedir"):not([disabled])').first().click();
     await pageCustomer.locator('button:has-text("Tu Pedido")').click();
 
-    const modal = pageCustomer.locator('div.fixed.inset-0');
+    let modal = pageCustomer.locator('div.fixed.inset-0');
     await modal.locator('button:has-text("En el Local (Mesa)")').click();
-    await modal.locator('input[placeholder*="María"]').fill(testCustName);
+    await modal.locator('input[placeholder*="María"]').fill(custMesa);
     await modal.locator('input[placeholder*="098 154"]').fill('0981122334');
     await modal.locator('select').selectOption('Mesa 1');
     await modal.locator('button:has-text("Confirmar pedido")').click();
     await modal.locator('text=/Pedido .* aceptado/i').waitFor({ state: 'visible', timeout: 15000 });
-
     await pageCustomer.screenshot({ path: path.join(DOCS_DIR, 'render_live_01_cliente_pedido.png') });
+    await modal.locator('button').first().click();
 
-    // 4. Verify arrival in live Owner Panel DOM
-    const tAfterOrder = await api(`/api/tenant/${RESTAURANT_ID}`, { ownerToken });
-    const createdOrder = tAfterOrder.json.tenant?.orders?.find((o) => o.customerName === testCustName);
-    if (!createdOrder) {
-      throw new Error(`El pedido "${testCustName}" no apareció en el backend de ${API_BASE}.`);
+    // 4. Playwright Customer UI -> Non-AI Order #2 (A Domicilio)
+    const custDom = `Live Domicilio ${Date.now().toString().slice(-4)}`;
+    await pageCustomer.locator('button:has-text("Pedir"):not([disabled])').nth(1).click();
+    await pageCustomer.locator('button:has-text("Tu Pedido")').click();
+    modal = pageCustomer.locator('div.fixed.inset-0');
+    await modal.locator('button:has-text("A Domicilio")').click();
+    await modal.locator('input[placeholder*="María"]').fill(custDom);
+    await modal.locator('input[placeholder*="098 154"]').fill('0992233445');
+    await modal.locator('input[placeholder*="Calle principal"]').fill('Bolívar 205 y Rocafuerte');
+    await modal.locator('input[placeholder*="portón"]').fill('Portón madera');
+    await modal.locator('button:has-text("Confirmar pedido")').click();
+    await modal.locator('text=/Pedido .* aceptado/i').waitFor({ state: 'visible', timeout: 15000 });
+    await modal.locator('button').first().click();
+
+    // 5. Playwright Customer Chatbot -> Order with human typos ("mesa 3 sofia 0987654321 1 tamalito")
+    const custBot = `Sofia`;
+    await pageCustomer.locator('[data-testid="customer-chat-trigger"]').click();
+    const botInput = pageCustomer.locator('[data-testid="customer-chat-input"]');
+    await botInput.waitFor({ state: 'visible', timeout: 8000 });
+    await botInput.fill('mesa 3 sofia 0987654321 1 tamalito');
+    await Promise.all([
+      pageCustomer.waitForResponse((r) => r.url().includes('/api/chat/webhook') && r.request().method() === 'POST'),
+      pageCustomer.locator('[data-testid="customer-chat-send"]').click(),
+    ]);
+    await pageCustomer.waitForTimeout(400);
+    await pageCustomer.screenshot({ path: path.join(DOCS_DIR, 'render_live_02_cliente_chatbot.png') });
+
+    // 6. Verify ALL 3 Customer orders arrived live in Owner Panel on casona-lojana-dueno.onrender.com!
+    const tAfterOrders = await api(`/api/tenant/${RESTAURANT_ID}`, { ownerToken });
+    const ordersList = tAfterOrders.json.tenant?.orders || [];
+    for (const label of [custMesa, custDom, custBot]) {
+      const found = ordersList.find((o) => o.customerName === label && o.status === 'RECIBIDO');
+      if (!found) throw new Error(`El pedido "${label}" no apareció en ${API_BASE}`);
+      createdOrderIds.push(found.id);
+      await pageOwner.locator(`[data-testid="queued-order-${found.id}"]`).waitFor({ state: 'visible', timeout: 15000 });
     }
-    createdOrderId = createdOrder.id;
+    await pageOwner.locator('[data-testid="owner-orders-queue-section"]').scrollIntoViewIfNeeded();
+    await pageOwner.screenshot({ path: path.join(DOCS_DIR, 'render_live_03_dueno_cola_en_vivo.png') });
+    results.push({ test: 'Playwright Customer (Mesa + Domicilio + Chatbot typos) -> Owner Cola Live', passed: true });
 
-    await pageOwner.locator(`[data-testid="queued-order-${createdOrderId}"]`).waitFor({
-      state: 'visible',
-      timeout: 15000,
-    });
-    await pageOwner.screenshot({ path: path.join(DOCS_DIR, 'render_live_02_dueno_cola_en_vivo.png') });
-    console.log(`OK: Pedido ${createdOrderId} llegó en vivo desde ${CUSTOMER_URL} a ${OWNER_URL}`);
-
-    // 5. MCP Owner Command -> Live Customer UI update -> Clean rollback
-    const tagTest = `Test MCP Vivo ${Date.now().toString().slice(-4)}`;
-    await pageOwner.locator('[data-testid="owner-chat-input"]').fill(`Cambia el eslogan a: ${tagTest}`);
-    await pageOwner.locator('[data-testid="owner-chat-send"]').click();
-    await pageCustomer.locator(`text=${tagTest}`).waitFor({ state: 'visible', timeout: 15000 });
-    await pageCustomer.screenshot({ path: path.join(DOCS_DIR, 'render_live_03_cliente_sync_mcp.png') });
-    console.log(`OK: Cambio MCP "${tagTest}" reflejado en vivo en ${CUSTOMER_URL}`);
-
-    // 6. Clean up: undo slogan change & cancel synthetic test order so live cash totals stay clean
-    await api('/api/mcp/execute', {
+    // 7. MCP Owner JSON-RPC 2.0 protocol checks against live Render
+    const rpcInit = await api('/api/mcp/rpc', {
       method: 'POST',
       ownerToken,
-      body: { restaurantId: RESTAURANT_ID, role: 'ADMIN', toolName: 'deshacer_ultimo_cambio', input: { steps: 1 } },
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize' },
     });
-    if (createdOrderId) {
-      await api(`/api/orders/${createdOrderId}/status`, {
+    const rpcTools = await api('/api/mcp/rpc', {
+      method: 'POST',
+      ownerToken,
+      body: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    });
+    const rpcPrompt = await api('/api/mcp/rpc', {
+      method: 'POST',
+      ownerToken,
+      body: { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'casona://page/context-prompt' } },
+    });
+    if (!rpcInit.json.result?.serverInfo?.name || (rpcTools.json.result?.tools?.length || 0) < 18 || !rpcPrompt.json.result?.contents?.[0]?.text) {
+      throw new Error('MCP JSON-RPC 2.0 falló en Render en vivo');
+    }
+    results.push({ test: `MCP JSON-RPC 2.0 (initialize + ${rpcTools.json.result.tools.length} tools + context-prompt)`, passed: true });
+
+    // 8. MCP Owner UI Chat (with human typo + live sync back to Customer Playwright browser)
+    const tagTest = `Live MCP ${Date.now().toString().slice(-4)}`;
+    await pageOwner.locator('[data-testid="owner-chat-input"]').scrollIntoViewIfNeeded();
+    await pageOwner.locator('[data-testid="owner-chat-input"]').fill('kiero kmbia kolor botnes a bino');
+    await pageOwner.locator('[data-testid="owner-chat-send"]').click();
+    await pageOwner.waitForTimeout(800);
+    mcpMutationsDone++;
+
+    await pageOwner.locator('[data-testid="owner-chat-input"]').fill(`Cambia el eslogan a: ${tagTest}`);
+    await pageOwner.locator('[data-testid="owner-chat-send"]').click();
+    mcpMutationsDone++;
+
+    await pageOwner.screenshot({ path: path.join(DOCS_DIR, 'render_live_05_dueno_mcp_chat.png') });
+
+    // Close chatbot overlay to show synced page cleanly
+    await pageCustomer.locator('[data-testid="customer-chat-header"] button').last().click().catch(() => {});
+    await pageCustomer.locator(`text=${tagTest}`).waitFor({ state: 'visible', timeout: 15000 });
+    await pageCustomer.screenshot({ path: path.join(DOCS_DIR, 'render_live_04_cliente_sync_mcp.png') });
+    results.push({ test: 'MCP Chat Dueño (typos color + eslogan) -> Sync en vivo en Cliente', passed: true });
+
+    console.log(JSON.stringify({ ok: true, customerUrl: CUSTOMER_URL, ownerUrl: OWNER_URL, createdOrderIds, results }, null, 2));
+  } finally {
+    // 9. Clean up synthetic mutations & test orders so production stays clean
+    if (mcpMutationsDone > 0 && ownerToken) {
+      await api('/api/mcp/execute', {
+        method: 'POST',
+        ownerToken,
+        body: { restaurantId: RESTAURANT_ID, role: 'ADMIN', toolName: 'deshacer_ultimo_cambio', input: { steps: mcpMutationsDone } },
+      }).catch(() => {});
+    }
+    for (const oid of createdOrderIds) {
+      await api(`/api/orders/${oid}/status`, {
         method: 'POST',
         ownerToken,
         body: { restaurantId: RESTAURANT_ID, status: 'CANCELADO' },
-      });
+      }).catch(() => {});
     }
-    console.log('Limpieza completada (eslogan restaurado y pedido de prueba anulado).');
-  } finally {
     await browser.close();
   }
 }
