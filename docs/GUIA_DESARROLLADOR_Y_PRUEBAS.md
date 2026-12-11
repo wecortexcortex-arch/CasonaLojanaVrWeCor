@@ -16,7 +16,7 @@ Esta guía te permite **desplegar gratis en la nube**, conectar tu celular por *
 1. Sube estos cambios a tu repositorio en GitHub (`git add . && git commit -m "chore: cloud deploy + mcp/telegram/whatsapp bridges" && git push`).
 2. Entra a [https://dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** (o **Web Service**).
 3. Conecta tu repositorio de GitHub (`CasonaLojanaVrWeCor`). Render leerá automáticamente `render.yaml`:
-   - **Build Command**: `npm install && npm run build`
+   - **Build Command**: `npm install --include=dev && npm run build` *(necesario porque `NODE_ENV=production` omitiría `vite` si no se incluye `--include=dev`)*
    - **Start Command**: `npm start` (`NODE_ENV=production tsx server.ts`)
    - **Health Check Path**: `/api/health`
    - **Plan**: `Free`
