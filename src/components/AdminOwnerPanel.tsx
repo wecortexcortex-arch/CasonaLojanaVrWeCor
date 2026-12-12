@@ -75,6 +75,8 @@ interface AdminOwnerPanelProps {
 type OwnerTab = 'IA_PEDIDOS' | 'CARTA_CRUD' | 'DISENO' | 'QR_QUEJAS' | 'MOVIL_GUIA';
 
 const OWNER_QUICK_COMMANDS = [
+  'Cambia el menú agregando fotos a cada plato',
+  'Agrega promoción con imagen Combo Café + Humita $3.25 | Disponible toda la tarde',
   'Agrega plato Seco de Chivo Lojano $7.50',
   'Se acabó el tamal lojano por hoy',
   'Cambia el fondo de portada al patio central',
@@ -85,6 +87,15 @@ const OWNER_QUICK_COMMANDS = [
   'Es otro día: cambia todo el menú a Menú Ejecutivo',
   'Extraer carta desde fotos adjuntas',
   'Deshacer último cambio',
+];
+
+const GENERATED_CULINARY_MEDIA = [
+  { file: '/media/promo_combo_casona_1797034224390.jpg', label: 'Promo Combo Café + Humitas + Croissants' },
+  { file: '/media/dish_desayuno_lojano_1797034223664.jpg', label: 'Foto Plato — Desayunos & Bolón Lojano' },
+  { file: '/media/dish_tamal_humita_1797034223461.jpg', label: 'Foto Plato — Tamal & Humita Lojana' },
+  { file: '/media/dish_cecina_lojana_1797034224070.jpg', label: 'Foto Plato — Cecina Lojana & Fuertes' },
+  { file: '/media/dish_repe_sopa_1797034224076.jpg', label: 'Foto Plato — Repe Lojano & Sopas' },
+  { file: '/media/dish_cafe_especialidad_1797034225309.jpg', label: 'Foto Plato — Café & Postres Artesanales' },
 ];
 
 export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
@@ -164,6 +175,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
   const [qrPaymentDraft, setQrPaymentDraft] = useState<PaymentQrConfig>({
     ...tenant.identity.paymentQrConfig,
   });
+  const [orderHistoryFilter, setOrderHistoryFilter] = useState<'ALL' | 'FINALIZADO' | 'CANCELADO'>('ALL');
 
   const qrCanvasWrapRef = useRef<HTMLDivElement>(null);
 
@@ -670,12 +682,52 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
     .filter((o) => o.status !== 'FINALIZADO' && o.status !== 'CANCELADO')
     .reverse();
   const finalizedOrders = tenant.orders.filter((o) => o.status === 'FINALIZADO');
-  const cancelledOrdersCount = tenant.orders.filter((o) => o.status === 'CANCELADO').length;
+  const cancelledOrders = tenant.orders.filter((o) => o.status === 'CANCELADO');
+  const closedOrders = tenant.orders.filter(
+    (o) => o.status === 'FINALIZADO' || o.status === 'CANCELADO',
+  );
+  const filteredClosedOrders =
+    orderHistoryFilter === 'ALL'
+      ? closedOrders
+      : closedOrders.filter((o) => o.status === orderHistoryFilter);
+  const cancelledOrdersCount = cancelledOrders.length;
+  const pendingTotalAmount = activeOrdersQueue.reduce((acc, o) => acc + o.total, 0);
   const finalizedTotalAmount = finalizedOrders.reduce((acc, o) => acc + o.total, 0);
   const finalizedTotalUnits = finalizedOrders.reduce(
     (acc, o) => acc + o.items.reduce((s, item) => s + item.quantity, 0),
     0,
   );
+  const persistenceService = systemHealth?.services.find(
+    (s) => s.serviceId === 'PERSISTENCE_STORE',
+  );
+
+  function exportOrderHistoryCsv() {
+    const rows = [
+      ['ID', 'Fecha', 'Estado', 'Cliente', 'Telefono', 'Modalidad', 'Pago', 'Detalle', 'Total_USD'],
+      ...tenant.orders.map((o) => [
+        o.id,
+        o.finalizedAt || o.createdAt,
+        o.status,
+        o.customerName,
+        o.customerPhone,
+        o.deliveryMode === 'DOMICILIO' ? o.deliveryAddress || 'Domicilio' : o.tableNumber || 'Mesa',
+        o.paymentMethod || 'CAJA',
+        o.items.map((i) => `${i.quantity}x ${i.name}`).join(' | '),
+        o.status === 'CANCELADO' ? '0.00' : o.total.toFixed(2),
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `historial-pedidos-casona-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Historial de pedidos exportado en CSV.');
+  }
 
   const filteredDishes = tenant.dishes.filter((d) =>
     d.name.toLowerCase().includes(dishFilter.trim().toLowerCase()),
@@ -1302,10 +1354,15 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                     />
                   </div>
                   <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
-                    {[...tenant.identity.galleryPhotos, ...physicalMenuSources].map((p) => (
+                    {[
+                      ...GENERATED_CULINARY_MEDIA,
+                      ...tenant.identity.galleryPhotos,
+                      ...physicalMenuSources,
+                    ].map((p) => (
                       <button
                         key={p.file}
                         type="button"
+                        data-testid={`attach-media-${p.file.split('/').pop()}`}
                         onClick={() => {
                           setAttachmentType('image');
                           setAttachmentUrl(p.file);
@@ -1317,7 +1374,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                         }`}
                         title={p.label}
                       >
-                        <img src={mediaUrl(p.file)} alt={p.label} className="h-12 w-16 object-cover" />
+                        <img src={mediaUrl(p.file)} alt={p.label} referrerPolicy="no-referrer" className="h-12 w-16 object-cover" />
                       </button>
                     ))}
                   </div>
@@ -1351,6 +1408,7 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
               >
                 <button
                   type="button"
+                  data-testid="owner-attach-toggle"
                   onClick={() => setShowAttachPicker((s) => !s)}
                   title="Adjuntar foto, video o carta física"
                   className={`rounded-xl border p-2.5 ${
@@ -1516,52 +1574,129 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                 </div>
               )}
 
-              {/* FINALIZED ORDERS & CUMULATIVE PRODUCT SALES SUMMARY */}
-              <div className="mt-6 rounded-xl border border-[#1F5E4B]/25 bg-[#1F5E4B]/5 p-4">
+              {/* COMPLETE ORDER HISTORY & PROFIT SUMMARY */}
+              <div
+                data-testid="order-history-section"
+                className="mt-6 rounded-xl border border-[#1F5E4B]/25 bg-[#1F5E4B]/5 p-4"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1F5E4B]">
                       <DollarSign className="h-4 w-4" />
-                      Resumen de Caja · Pedidos Salidos de la Cola ({finalizedOrders.length})
+                      Historial Completo de Pedidos y Ganancias ({closedOrders.length} cerrados)
                     </h3>
                     <p className="text-xs opacity-75">
                       {finalizedTotalUnits} producto{finalizedTotalUnits === 1 ? '' : 's'} entregado
-                      {finalizedTotalUnits === 1 ? '' : 's'} · Suma automática al finalizar cada pedido
-                      {cancelledOrdersCount > 0 ? ` · ${cancelledOrdersCount} anulado${cancelledOrdersCount === 1 ? '' : 's'} (excluidos de caja)` : ''}
+                      {finalizedTotalUnits === 1 ? '' : 's'} · {finalizedOrders.length} finalizado
+                      {finalizedOrders.length === 1 ? '' : 's'}
+                      {pendingTotalAmount > 0 ? ` · $${pendingTotalAmount.toFixed(2)} en cola activa` : ''}
+                      {cancelledOrdersCount > 0 ? ` · ${cancelledOrdersCount} anulado${cancelledOrdersCount === 1 ? '' : 's'} (excluidos de ganancia)` : ''}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <span className="text-xs font-semibold opacity-75">Suma Total: </span>
-                    <span className="font-display text-2xl font-bold text-[#3B2314]">
-                      ${finalizedTotalAmount.toFixed(2)}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={exportOrderHistoryCsv}
+                      disabled={tenant.orders.length === 0}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#1F5E4B]/30 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1F5E4B] hover:bg-[#1F5E4B]/10 disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Descargar CSV
+                    </button>
+                    <div className="text-right">
+                      <span className="text-xs font-semibold opacity-75">Ganancia Total: </span>
+                      <span
+                        data-testid="order-history-total-profit"
+                        className="font-display text-2xl font-bold text-[#3B2314]"
+                      >
+                        ${finalizedTotalAmount.toFixed(2)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                {finalizedOrders.length > 0 && (
-                  <div className="mt-3 divide-y divide-black/10 rounded-lg border border-black/10 bg-white">
-                    {finalizedOrders.map((fo) => (
-                      <div
-                        key={fo.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-bold">{fo.id}</span> ·{' '}
-                          <span>{fo.customerName}</span>{' '}
-                          <span className="opacity-65">
-                            ({fo.deliveryMode === 'DOMICILIO' ? 'Domicilio' : fo.tableNumber})
-                          </span>
-                          <div className="text-[11px] opacity-75">
-                            {fo.items
-                              .map((i) => `${i.quantity}× ${i.name} ($${(i.price * i.quantity).toFixed(2)})`)
-                              .join(', ')}
+                {persistenceService?.reasonCode === 'EPHEMERAL_STORAGE_NO_DB' && (
+                  <div className="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                    <strong>Atención · Render Free sin base PostgreSQL:</strong> {persistenceService.reasonMessage}{' '}
+                    {persistenceService.label}: agrega la variable <code>DATABASE_URL</code> (ej. Neon o Render Postgres gratis) para que tus ventas nunca se borren al dormir el servidor.
+                  </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {(
+                    [
+                      { id: 'ALL', label: `Todos (${closedOrders.length})` },
+                      { id: 'FINALIZADO', label: `Finalizados (${finalizedOrders.length})` },
+                      { id: 'CANCELADO', label: `Anulados (${cancelledOrdersCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setOrderHistoryFilter(f.id)}
+                      className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                        orderHistoryFilter === f.id
+                          ? 'bg-[#3B2314] text-white'
+                          : 'border border-black/10 bg-white text-[#3B2314] hover:bg-black/5'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredClosedOrders.length === 0 ? (
+                  <p className="mt-3 rounded-lg border border-dashed border-black/15 bg-white/70 px-3 py-4 text-center text-xs opacity-70">
+                    No hay pedidos registrados en este filtro todavía. Cuando finalices o anules pedidos de la cola, quedarán auditados aquí con hora y ganancia exacta.
+                  </p>
+                ) : (
+                  <div className="mt-3 max-h-72 divide-y divide-black/10 overflow-y-auto rounded-lg border border-black/10 bg-white">
+                    {filteredClosedOrders.map((fo) => {
+                      const isCancelled = fo.status === 'CANCELADO';
+                      const ts = new Date(fo.finalizedAt || fo.createdAt).toLocaleString([], {
+                        month: 'short',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      return (
+                        <div
+                          key={fo.id}
+                          data-testid={`history-order-${fo.id}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold">{fo.id}</span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${
+                                  isCancelled ? 'bg-red-600' : 'bg-[#1F5E4B]'
+                                }`}
+                              >
+                                {isCancelled ? 'ANULADO' : 'FINALIZADO'}
+                              </span>
+                              <span>{fo.customerName}</span>
+                              <span className="opacity-65">
+                                ({fo.deliveryMode === 'DOMICILIO' ? 'Domicilio' : fo.tableNumber})
+                              </span>
+                              <span className="text-[10px] opacity-55">· {ts}</span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] opacity-75">
+                              {fo.items
+                                .map((i) => `${i.quantity}× ${i.name} ($${(i.price * i.quantity).toFixed(2)})`)
+                                .join(', ')}
+                            </div>
+                          </div>
+                          <div
+                            className={`font-bold ${
+                              isCancelled ? 'text-red-600 line-through' : 'text-[#1F5E4B]'
+                            }`}
+                          >
+                            {isCancelled ? `$${fo.total.toFixed(2)} ($0 caja)` : `+$${fo.total.toFixed(2)}`}
                           </div>
                         </div>
-                        <div className="font-bold text-[#1F5E4B]">
-                          +${fo.total.toFixed(2)}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1805,15 +1940,25 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                   </div>
                 </form>
 
-                {/* Filter + Dish List */}
-                <div className="mt-4">
+                {/* Filter + Bulk Photo Action + Dish List */}
+                <div className="mt-4 flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={dishFilter}
                     onChange={(e) => setDishFilter(e.target.value)}
                     placeholder="Buscar plato para editar, pausar o eliminar..."
-                    className="w-full rounded-xl border border-black/15 px-3 py-2 text-xs"
+                    className="flex-1 rounded-xl border border-black/15 px-3 py-2 text-xs"
                   />
+                  <button
+                    type="button"
+                    data-testid="assign-all-dish-photos-btn"
+                    disabled={busy}
+                    onClick={() => callAdminTool('asignar_fotos_menu', { onlyMissing: false })}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#B85A3A] px-3 py-2 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    Agregar fotos a todos los platos
+                  </button>
                 </div>
 
                 <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
@@ -2255,7 +2400,12 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
 
               {/* Promo del día */}
               <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-                <h2 className="font-display text-2xl font-bold">Promoción del Día</h2>
+                <h2 className="font-display text-2xl font-bold">
+                  Promoción del Día (Banner arriba de Recomendados)
+                </h2>
+                <p className="mt-0.5 text-[11px] opacity-70">
+                  Se muestra en la Web del Cliente en la sección <strong>&quot;Hoy en la Casona&quot;</strong> debajo de la portada y antes de <em>Recomendados de la Casa</em>.
+                </p>
                 <div className="mt-3 space-y-2 text-xs">
                   <input
                     type="text"
@@ -2275,20 +2425,58 @@ export const AdminOwnerPanel: React.FC<AdminOwnerPanelProps> = ({
                     placeholder="Detalle de la promoción"
                     className="w-full rounded-xl border border-black/15 px-3 py-2"
                   />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      callAdminTool('actualizar_promocion_dia', {
-                        title: promoDraft.title,
-                        description: promoDraft.description,
-                        badge: promoDraft.badge,
-                        active: promoDraft.active,
-                      })
+                  <input
+                    type="text"
+                    value={promoDraft.imageUrl || ''}
+                    onChange={(e) =>
+                      setPromoDraft({ ...promoDraft, imageUrl: e.target.value })
                     }
-                    className="rounded-xl bg-[#B85A3A] px-4 py-2 font-bold text-white"
-                  >
-                    Publicar promoción
-                  </button>
+                    placeholder="URL o ruta /media/... de imagen promocional (opcional)"
+                    className="w-full rounded-xl border border-black/15 px-3 py-2"
+                  />
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {GENERATED_CULINARY_MEDIA.map((p) => (
+                      <button
+                        key={p.file}
+                        type="button"
+                        onClick={() => setPromoDraft({ ...promoDraft, imageUrl: p.file })}
+                        className={`shrink-0 overflow-hidden rounded-lg border-2 ${
+                          promoDraft.imageUrl === p.file
+                            ? 'border-[#1F5E4B]'
+                            : 'border-transparent'
+                        }`}
+                        title={p.label}
+                      >
+                        <img src={mediaUrl(p.file)} alt={p.label} referrerPolicy="no-referrer" className="h-12 w-16 object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        callAdminTool('actualizar_promocion_dia', {
+                          title: promoDraft.title,
+                          description: promoDraft.description,
+                          badge: promoDraft.badge,
+                          imageUrl: promoDraft.imageUrl || '',
+                          active: promoDraft.active,
+                        })
+                      }
+                      className="rounded-xl bg-[#B85A3A] px-4 py-2 font-bold text-white"
+                    >
+                      Publicar promoción
+                    </button>
+                    {promoDraft.imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPromoDraft({ ...promoDraft, imageUrl: '' })}
+                        className="rounded-xl border border-black/15 px-3 py-2 font-semibold"
+                      >
+                        Quitar imagen
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

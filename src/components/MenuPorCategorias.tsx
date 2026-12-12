@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Plus, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { mediaUrl } from '../lib/api';
 import type { BrandPalette, Dish, MenuCategory } from '../types/restaurant';
 
 interface MenuPorCategoriasProps {
@@ -161,8 +162,10 @@ export const MenuPorCategorias: React.FC<MenuPorCategoriasProps> = ({
                     <div className="flex flex-1 gap-3">
                       {dish.photo && (
                         <img
-                          src={dish.photo}
+                          data-testid="menu-dish-photo"
+                          src={mediaUrl(dish.photo)}
                           alt={dish.name}
+                          referrerPolicy="no-referrer"
                           className="h-20 w-20 shrink-0 rounded-xl object-cover"
                         />
                       )}

@@ -11,6 +11,7 @@ import {
   getPageMemory,
   getTenant,
   handleMcpJsonRpc,
+  initMcpPersistence,
   isAdminTool,
   isValidRepoMedia,
   persistTenantState,
@@ -18,6 +19,7 @@ import {
   readMcpResource,
   type McpToolName,
 } from './server/mcp/mcpServer.ts';
+import { getPersistenceDiagnostics } from './server/db/postgresStore.ts';
 import {
   evaluateSystemHealth,
   reportServiceOutage,
@@ -176,6 +178,7 @@ function resolveChannelRoleAndMessage(
 }
 
 async function startServer() {
+  await initMcpPersistence();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
@@ -269,16 +272,24 @@ async function startServer() {
       res.status(404).json({ error: 'Media asset not found' });
       return;
     }
-    const filePath = path.resolve(process.cwd(), filename);
-    if (!fs.existsSync(filePath)) {
+    const candidates = [
+      path.resolve(process.cwd(), filename),
+      path.resolve(process.cwd(), 'src', 'assets', 'images', filename),
+    ];
+    const resolved = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!resolved) {
       res.status(404).json({ error: 'Media file missing on disk' });
       return;
     }
-    res.sendFile(filePath);
+    res.sendFile(resolved);
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, restaurantId: DEFAULT_RESTAURANT_ID });
+    res.json({
+      ok: true,
+      restaurantId: DEFAULT_RESTAURANT_ID,
+      persistence: getPersistenceDiagnostics(),
+    });
   });
 
   app.get('/api/owner/auth-status', (req, res) => {

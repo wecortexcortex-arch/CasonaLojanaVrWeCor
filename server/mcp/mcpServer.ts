@@ -10,7 +10,12 @@ import {
   INITIAL_PROMO,
   cloneIdentity,
   createInitialTenantState,
+  inferPhotoForDish,
 } from '../data/casonaData.ts';
+import {
+  enqueuePostgresSave,
+  initPostgresStore,
+} from '../db/postgresStore.ts';
 import {
   processCustomerSalesChat,
   type BrainChatResult,
@@ -55,7 +60,44 @@ function loadTenantsFromDisk() {
   }
 }
 
+export async function initMcpPersistence(): Promise<void> {
+  const pgLoaded = await initPostgresStore();
+  if (!pgLoaded) return;
+  if (Object.keys(pgLoaded).length > 0) {
+    for (const [rid, state] of Object.entries(pgLoaded)) {
+      if (state && state.identity && Array.isArray(state.dishes) && Array.isArray(state.orders)) {
+        tenants.set(rid, state);
+      }
+    }
+  } else {
+    for (const [rid, state] of tenants.entries()) {
+      enqueuePostgresSave(rid, {
+        ...state,
+        snapshots: state.snapshots.slice(0, 40),
+        mcpLogs: state.mcpLogs.slice(0, 40),
+      });
+    }
+  }
+}
+
 export function persistTenantState(restaurantId?: string) {
+  if (restaurantId && tenants.has(restaurantId)) {
+    const t = tenants.get(restaurantId)!;
+    enqueuePostgresSave(restaurantId, {
+      ...t,
+      snapshots: t.snapshots.slice(0, 40),
+      mcpLogs: t.mcpLogs.slice(0, 40),
+    });
+  } else {
+    for (const [rid, state] of tenants.entries()) {
+      enqueuePostgresSave(rid, {
+        ...state,
+        snapshots: state.snapshots.slice(0, 40),
+        mcpLogs: state.mcpLogs.slice(0, 40),
+      });
+    }
+  }
+
   if (process.env.CASONA_DISABLE_DISK_PERSIST === 'true') return;
   try {
     if (restaurantId && !tenants.has(restaurantId)) return;
@@ -189,6 +231,7 @@ export const McpSchemas = {
     title: z.string().min(2).max(90),
     description: z.string().min(4).max(240),
     badge: z.string().min(2).max(32).default('Hoy en la Casona'),
+    imageUrl: z.string().max(400).optional(),
     active: z.boolean().default(true),
     actor: z.string().default('Dueño'),
   }),
@@ -226,6 +269,11 @@ export const McpSchemas = {
     actor: z.string().default('Dueño'),
     clearOrders: z.boolean().optional(),
   }),
+  asignar_fotos_menu: z.object({
+    onlyMissing: z.boolean().default(false),
+    dishPhotos: z.record(z.string(), z.string()).optional(),
+    actor: z.string().default('Dueño'),
+  }),
   reemplazar_menu_completo: z.object({
     preset: z
       .enum(['DOMINGO_LOJANO', 'EJECUTIVO', 'TARDE_CAFE', 'FERIADO'])
@@ -233,6 +281,8 @@ export const McpSchemas = {
     menuTitle: z.string().min(2).max(80).optional(),
     promoTitle: z.string().min(2).max(90).optional(),
     promoDescription: z.string().min(4).max(240).optional(),
+    promoImageUrl: z.string().max(400).optional(),
+    includePhotos: z.boolean().default(true),
     categories: z
       .array(
         z.object({
@@ -249,6 +299,7 @@ export const McpSchemas = {
           description: z.string().min(3).max(240),
           price: z.number().min(0.25, 'El precio mínimo permitido es $0.25').max(500),
           categoryId: z.string().min(1),
+          photo: z.string().optional(),
           featured: z.boolean().default(false),
           allergens: z.array(z.string()).default([]),
           tags: z.array(z.string()).default([]),
@@ -318,6 +369,7 @@ const ADMIN_TOOLS = new Set<McpToolName>([
   'extraer_carta_desde_fotos',
   'deshacer_ultimo_cambio',
   'restaurar_estado_inicial',
+  'asignar_fotos_menu',
   'reemplazar_menu_completo',
 ]);
 
@@ -776,17 +828,22 @@ function runValidatedMcpTool(
     case 'actualizar_promocion_dia': {
       const data = parsed.data as z.infer<typeof McpSchemas.actualizar_promocion_dia>;
       saveSnapshot(tenant, `Promoción: "${data.title}"`, data.actor);
+      const nextImage =
+        data.imageUrl !== undefined
+          ? data.imageUrl.trim() || undefined
+          : tenant.promo.imageUrl;
       tenant.promo = {
         id: `promo-${Date.now()}`,
         restaurant_id: tenant.identity.restaurant_id,
         title: data.title,
         description: data.description,
         badge: data.badge,
+        imageUrl: nextImage,
         active: data.active,
         updatedAt: new Date().toISOString(),
       };
       const msg = data.active
-        ? `Promoción actualizada: "${data.title}".`
+        ? `Promoción actualizada${nextImage ? ' con imagen' : ''}: "${data.title}".`
         : 'Promoción del día ocultada.';
       logTool(tenant, role, toolName, rawInput, true, msg);
       return { success: true, message: msg, data: tenant.promo, mutated: true };
@@ -885,6 +942,26 @@ function runValidatedMcpTool(
       return { success: true, message: msg, mutated: true };
     }
 
+    case 'asignar_fotos_menu': {
+      const data = parsed.data as z.infer<typeof McpSchemas.asignar_fotos_menu>;
+      saveSnapshot(tenant, 'Asignar fotos a los platos del menú', data.actor);
+      let updatedCount = 0;
+      for (const dish of tenant.dishes) {
+        if (data.onlyMissing && dish.photo) continue;
+        const override = data.dishPhotos?.[dish.id];
+        dish.photo = override || inferPhotoForDish(dish.name, dish.category_id, dish.tags);
+        updatedCount++;
+      }
+      const msg = `Fotos actualizadas en ${updatedCount} plato${updatedCount === 1 ? '' : 's'} del menú (${tenant.dishes.length}/${tenant.dishes.length} platos con foto en vivo).`;
+      logTool(tenant, role, toolName, rawInput, true, msg);
+      return {
+        success: true,
+        message: msg,
+        data: { updatedCount, totalDishes: tenant.dishes.length },
+        mutated: updatedCount > 0,
+      };
+    }
+
     case 'reemplazar_menu_completo': {
       const data = parsed.data as z.infer<typeof McpSchemas.reemplazar_menu_completo>;
       saveSnapshot(tenant, `Cambio total del menú (${data.preset || 'Personalizado'})`, data.actor);
@@ -896,12 +973,14 @@ function runValidatedMcpTool(
           menuTitle: string;
           promoTitle: string;
           promoDescription: string;
+          promoImageUrl?: string;
           categories: { id: string; name: string; subtitle: string }[];
           dishes: {
             categoryId: string;
             name: string;
             description: string;
             price: number;
+            photo?: string;
             featured?: boolean;
             tags?: string[];
             allergens?: string[];
@@ -912,6 +991,7 @@ function runValidatedMcpTool(
           menuTitle: 'Menú Especial de Domingo',
           promoTitle: 'Domingo Tradicional en Familia',
           promoDescription: 'Seco de Chivo + Repe Lojano + Jarra de Horchata para compartir en el patio o a domicilio.',
+          promoImageUrl: '/media/promo_combo_casona_1797034224390.jpg',
           categories: [
             { id: 'cat-dom-entradas', name: 'Sopas & Entradas de Domingo', subtitle: 'Calentitas desde temprano' },
             { id: 'cat-dom-fuertes', name: 'Platos Fuertes Tradicionales', subtitle: 'Recetas de la abuela en leña y cocción lenta' },
@@ -919,49 +999,51 @@ function runValidatedMcpTool(
             { id: 'cat-dom-postres', name: 'Dulces de Domingo', subtitle: 'Artesanales del día' },
           ],
           dishes: [
-            { categoryId: 'cat-dom-entradas', name: 'Repe Lojano Dominical', description: 'Crema de guineo verde con quesillo fresco, culantro, aguacate y arroz.', price: 2.75, featured: true, tags: ['Domingo', 'Clásico'], allergens: ['Lácteos'] },
-            { categoryId: 'cat-dom-entradas', name: 'Caldo de Gallina Criolla', description: 'Caldo tradicional con presa de gallina criolla, papa, yuca y hierbita.', price: 4.50, tags: ['Domingo'], allergens: [] },
-            { categoryId: 'cat-dom-entradas', name: 'Tamal Lojano de Chancho', description: 'Maíz molido con relleno tradicional envuelto en hoja de achira.', price: 1.75, tags: ['Tradición'], allergens: [] },
-            { categoryId: 'cat-dom-fuertes', name: 'Seco de Chivo Lojano', description: 'Cocción lenta en chicha de jora y naranjilla con arroz amarillo, maduro y aguacate.', price: 8.90, featured: true, tags: ['Plato Estrella'], allergens: [] },
-            { categoryId: 'cat-dom-fuertes', name: 'Cecina Lojana Completa', description: 'Lomo de cerdo fileteado a la brasa con mote pillo, yuca, curtido y ají de pepa.', price: 8.50, featured: true, tags: ['Insignia'], allergens: ['Huevo', 'Lácteos'] },
-            { categoryId: 'cat-dom-fuertes', name: 'Fritada Lojana Familiar', description: 'Costilla dorada en paila con mote, tostado, maduro y ensalada criolla.', price: 9.25, tags: ['Para compartir'], allergens: [] },
-            { categoryId: 'cat-dom-bebidas', name: 'Jarra de Horchata Lojana', description: 'Infusión fresca de 14 hierbas medicinales con linaza y limón (1 litro).', price: 3.50, tags: ['Para compartir'], allergens: [] },
-            { categoryId: 'cat-dom-bebidas', name: 'Café Pasado de Altura', description: 'Café de especialidad cultivado en Vilcabamba y Quilanga.', price: 1.75, tags: ['Ruta del Café'], allergens: [] },
-            { categoryId: 'cat-dom-postres', name: 'Higos con Queso', description: 'Higos confitados en miel de panela acompañados de quesillo tierno.', price: 3.25, tags: ['Postre típico'], allergens: ['Lácteos'] },
+            { categoryId: 'cat-dom-entradas', name: 'Repe Lojano Dominical', description: 'Crema de guineo verde con quesillo fresco, culantro, aguacate y arroz.', price: 2.75, featured: true, tags: ['Domingo', 'Clásico'], allergens: ['Lácteos'], photo: '/media/dish_repe_sopa_1797034224076.jpg' },
+            { categoryId: 'cat-dom-entradas', name: 'Caldo de Gallina Criolla', description: 'Caldo tradicional con presa de gallina criolla, papa, yuca y hierbita.', price: 4.50, tags: ['Domingo'], allergens: [], photo: '/media/dish_repe_sopa_1797034224076.jpg' },
+            { categoryId: 'cat-dom-entradas', name: 'Tamal Lojano de Chancho', description: 'Maíz molido con relleno tradicional envuelto en hoja de achira.', price: 1.75, tags: ['Tradición'], allergens: [], photo: '/media/dish_tamal_humita_1797034223461.jpg' },
+            { categoryId: 'cat-dom-fuertes', name: 'Seco de Chivo Lojano', description: 'Cocción lenta en chicha de jora y naranjilla con arroz amarillo, maduro y aguacate.', price: 8.90, featured: true, tags: ['Plato Estrella'], allergens: [], photo: '/media/dish_cecina_lojana_1797034224070.jpg' },
+            { categoryId: 'cat-dom-fuertes', name: 'Cecina Lojana Completa', description: 'Lomo de cerdo fileteado a la brasa con mote pillo, yuca, curtido y ají de pepa.', price: 8.50, featured: true, tags: ['Insignia'], allergens: ['Huevo', 'Lácteos'], photo: '/media/dish_cecina_lojana_1797034224070.jpg' },
+            { categoryId: 'cat-dom-fuertes', name: 'Fritada Lojana Familiar', description: 'Costilla dorada en paila con mote, tostado, maduro y ensalada criolla.', price: 9.25, tags: ['Para compartir'], allergens: [], photo: '/media/dish_cecina_lojana_1797034224070.jpg' },
+            { categoryId: 'cat-dom-bebidas', name: 'Jarra de Horchata Lojana', description: 'Infusión fresca de 14 hierbas medicinales con linaza y limón (1 litro).', price: 3.50, tags: ['Para compartir'], allergens: [], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-dom-bebidas', name: 'Café Pasado de Altura', description: 'Café de especialidad cultivado en Vilcabamba y Quilanga.', price: 1.75, tags: ['Ruta del Café'], allergens: [], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-dom-postres', name: 'Higos con Queso', description: 'Higos confitados en miel de panela acompañados de quesillo tierno.', price: 3.25, tags: ['Postre típico'], allergens: ['Lácteos'], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
           ],
         },
         EJECUTIVO: {
           menuTitle: 'Menú Ejecutivo del Día',
           promoTitle: 'Almuerzo Completo $4.75',
           promoDescription: 'Incluye sopa del día, plato fuerte a elección, jugo natural y mini café pasado.',
+          promoImageUrl: '/media/promo_combo_casona_1797034224390.jpg',
           categories: [
             { id: 'cat-ej-almuerzos', name: 'Almuerzos Ejecutivos', subtitle: 'Servicio ágil de 12h00 a 15h30' },
             { id: 'cat-ej-saludable', name: 'Bowls & Ensaladas', subtitle: 'Opciones ligeras del día' },
             { id: 'cat-ej-bebidas', name: 'Café & Refrescos', subtitle: 'Para acompañar tu jornada' },
           ],
           dishes: [
-            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Tradicional', description: 'Arveja con guineo + Lomo de cerdo asado, arroz, menestra de frejol y jugo.', price: 4.75, featured: true, tags: ['Almuerzo completo'], allergens: [] },
-            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Pollo a la Plancha', description: 'Crema de zapallo + Pechuga a las finas hierbas, puré rústico y ensalada.', price: 4.75, featured: true, tags: ['Ligero'], allergens: ['Lácteos'] },
-            { categoryId: 'cat-ej-saludable', name: 'Ensalada Andina con Quinua y Pollo', description: 'Mix de lechugas, quinua, pollo grillado, aguacate, queso fresco y vinagreta.', price: 5.50, featured: true, tags: ['Saludable'], allergens: ['Lácteos'] },
-            { categoryId: 'cat-ej-bebidas', name: 'Americano / Café de Origen', description: 'Extracción limpia para continuar la tarde.', price: 1.80, tags: ['Café'], allergens: [] },
-            { categoryId: 'cat-ej-bebidas', name: 'Limonada con Hierbaluisa', description: 'Recién preparada con hierbas del huerto.', price: 1.75, tags: ['Refrescante'], allergens: [] },
+            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Tradicional', description: 'Arveja con guineo + Lomo de cerdo asado, arroz, menestra de frejol y jugo.', price: 4.75, featured: true, tags: ['Almuerzo completo'], allergens: [], photo: '/media/dish_cecina_lojana_1797034224070.jpg' },
+            { categoryId: 'cat-ej-almuerzos', name: 'Menú Ejecutivo Pollo a la Plancha', description: 'Crema de zapallo + Pechuga a las finas hierbas, puré rústico y ensalada.', price: 4.75, featured: true, tags: ['Ligero'], allergens: ['Lácteos'], photo: '/media/dish_repe_sopa_1797034224076.jpg' },
+            { categoryId: 'cat-ej-saludable', name: 'Ensalada Andina con Quinua y Pollo', description: 'Mix de lechugas, quinua, pollo grillado, aguacate, queso fresco y vinagreta.', price: 5.50, featured: true, tags: ['Saludable'], allergens: ['Lácteos'], photo: '/media/dish_repe_sopa_1797034224076.jpg' },
+            { categoryId: 'cat-ej-bebidas', name: 'Americano / Café de Origen', description: 'Extracción limpia para continuar la tarde.', price: 1.80, tags: ['Café'], allergens: [], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-ej-bebidas', name: 'Limonada con Hierbaluisa', description: 'Recién preparada con hierbas del huerto.', price: 1.75, tags: ['Refrescante'], allergens: [], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
           ],
         },
         TARDE_CAFE: {
           menuTitle: 'Menú Tarde de Café & Repostería',
           promoTitle: 'Tarde Cafetera 2×1 en Filtrados',
           promoDescription: 'De 15h00 a 18h30 disfruta métodos filtrados V60 y Chemex acompañados de pastelería artesanal.',
+          promoImageUrl: '/media/promo_combo_casona_1797034224390.jpg',
           categories: [
             { id: 'cat-tc-metodos', name: 'Métodos & Espresso de Especialidad', subtitle: 'Cosecha lojana de altura' },
             { id: 'cat-tc-salado', name: 'Bocados Salados de la Tarde', subtitle: 'Calientes recién salidos del horno' },
             { id: 'cat-tc-dulce', name: 'Repostería & Postres', subtitle: 'Maridaje perfecto con tu café' },
           ],
           dishes: [
-            { categoryId: 'cat-tc-metodos', name: 'V60 Origen Quilanga', description: 'Notas florales, panela y frutos rojos. Extracción manual en mesa.', price: 3.50, featured: true, tags: ['Especialidad'], allergens: [] },
-            { categoryId: 'cat-tc-metodos', name: 'Latte Vainilla Artesanal', description: 'Doble shot de espresso lojano con leche texturizada.', price: 3.00, tags: ['Caliente'], allergens: ['Lácteos'] },
-            { categoryId: 'cat-tc-salado', name: 'Empapizza Full Queso y Albahaca', description: 'Empanada gigante crujiente rellena de quesillo lojano.', price: 2.25, featured: true, tags: ['Favorito'], allergens: ['Gluten', 'Lácteos'] },
-            { categoryId: 'cat-tc-dulce', name: 'Tiramisú de Café Lojano', description: 'Bizcotela bañada en espresso de la casa y crema mascarpone.', price: 3.75, featured: true, tags: ['Postre'], allergens: ['Gluten', 'Lácteos', 'Huevo'] },
-            { categoryId: 'cat-tc-dulce', name: 'Cheesecake de Maracuyá', description: 'Base de galleta artesanal con coulis de maracuyá fresco.', price: 3.50, tags: ['Fresco'], allergens: ['Gluten', 'Lácteos'] },
+            { categoryId: 'cat-tc-metodos', name: 'V60 Origen Quilanga', description: 'Notas florales, panela y frutos rojos. Extracción manual en mesa.', price: 3.50, featured: true, tags: ['Especialidad'], allergens: [], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-tc-metodos', name: 'Latte Vainilla Artesanal', description: 'Doble shot de espresso lojano con leche texturizada.', price: 3.00, tags: ['Caliente'], allergens: ['Lácteos'], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-tc-salado', name: 'Empapizza Full Queso y Albahaca', description: 'Empanada gigante crujiente rellena de quesillo lojano.', price: 2.25, featured: true, tags: ['Favorito'], allergens: ['Gluten', 'Lácteos'], photo: '/media/dish_tamal_humita_1797034223461.jpg' },
+            { categoryId: 'cat-tc-dulce', name: 'Tiramisú de Café Lojano', description: 'Bizcotela bañada en espresso de la casa y crema mascarpone.', price: 3.75, featured: true, tags: ['Postre'], allergens: ['Gluten', 'Lácteos', 'Huevo'], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
+            { categoryId: 'cat-tc-dulce', name: 'Cheesecake de Maracuyá', description: 'Base de galleta artesanal con coulis de maracuyá fresco.', price: 3.50, tags: ['Fresco'], allergens: ['Gluten', 'Lácteos'], photo: '/media/dish_cafe_especialidad_1797034225309.jpg' },
           ],
         },
       };
@@ -971,6 +1053,7 @@ function runValidatedMcpTool(
 
       const cats = data.categories?.length ? data.categories : selectedPreset.categories;
       const dishList = data.dishes?.length ? data.dishes : selectedPreset.dishes;
+      const withPhotos = data.includePhotos !== false;
 
       tenant.categories = cats.map((c, idx) => ({
         id: c.id,
@@ -980,18 +1063,23 @@ function runValidatedMcpTool(
         order: idx + 1,
       }));
 
-      tenant.dishes = dishList.map((d, idx) => ({
-        id: `dish-day-${Date.now()}-${idx}`,
-        restaurant_id: rid,
-        category_id: d.categoryId,
-        name: d.name,
-        description: d.description,
-        price: Number(d.price.toFixed(2)),
-        available: true,
-        featured: Boolean(d.featured),
-        allergens: d.allergens || [],
-        tags: d.tags || ['Menú del día'],
-      }));
+      tenant.dishes = dishList.map((d, idx) => {
+        const explicitPhoto = (d as { photo?: string }).photo;
+        const photo = explicitPhoto || (withPhotos ? inferPhotoForDish(d.name, d.categoryId, d.tags || []) : undefined);
+        return {
+          id: `dish-day-${Date.now()}-${idx}`,
+          restaurant_id: rid,
+          category_id: d.categoryId,
+          name: d.name,
+          description: d.description,
+          price: Number(d.price.toFixed(2)),
+          available: true,
+          featured: Boolean(d.featured),
+          allergens: d.allergens || [],
+          tags: d.tags || ['Menú del día'],
+          photo,
+        };
+      });
 
       tenant.identity.siteConfig.menuTitle = data.menuTitle || selectedPreset.menuTitle;
       tenant.promo = {
@@ -1000,11 +1088,13 @@ function runValidatedMcpTool(
         title: data.promoTitle || selectedPreset.promoTitle,
         description: data.promoDescription || selectedPreset.promoDescription,
         badge: 'Carta Renovada Hoy',
+        imageUrl: data.promoImageUrl ?? selectedPreset.promoImageUrl ?? tenant.promo.imageUrl,
         active: true,
         updatedAt: new Date().toISOString(),
       };
 
-      const msg = `Todo el menú del cliente fue reemplazado (${tenant.categories.length} categorías, ${tenant.dishes.length} platos nuevos bajo "${tenant.identity.siteConfig.menuTitle}").`;
+      const photosCount = tenant.dishes.filter((d) => Boolean(d.photo)).length;
+      const msg = `Todo el menú del cliente fue reemplazado (${tenant.categories.length} categorías, ${tenant.dishes.length} platos nuevos, ${photosCount}/${tenant.dishes.length} con foto bajo "${tenant.identity.siteConfig.menuTitle}").`;
       logTool(tenant, role, toolName, rawInput, true, msg);
       return { success: true, message: msg, mutated: true };
     }
@@ -1349,7 +1439,27 @@ function executeSingleAdminClause(
     }
   }
 
-  // B. Rollback, Restore & Full Day Menu Replacement ("Otro día")
+  // B. Rollback, Restore, Add Photos to All Menu Dishes & Full Day Menu Replacement ("Otro día")
+  const mentionsEveryDishPhoto =
+    hasFuzzyTerm(norm, ['foto', 'fotos', 'imagen', 'imagenes']) &&
+    (hasFuzzyTerm(norm, ['cada', 'todos', 'todas', 'menu', 'carta', 'platos']) ||
+      norm.includes('cada uno de los platos') ||
+      norm.includes('cada plato'));
+
+  if (
+    mentionsEveryDishPhoto &&
+    !hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta', 'portada', 'fondo', 'extrae', 'extraer', 'importa']) &&
+    !hasFuzzyTerm(norm, ['otro', 'ejecutivo', 'domingo', 'tarde', 'feriado', 'reemplaza', 'renueva']) &&
+    !norm.includes('todo el menu') &&
+    !norm.includes('toda la carta')
+  ) {
+    const res = executeMcpTool(restaurantId, 'ADMIN', 'asignar_fotos_menu', {
+      onlyMissing: false,
+      actor: 'Canal IA Dueño',
+    });
+    return { reply: res.message, mutated: res.mutated };
+  }
+
   if (
     norm.includes('otro dia') ||
     (hasFuzzyTerm(norm, ['otro']) && hasFuzzyTerm(norm, ['dia'])) ||
@@ -1373,6 +1483,8 @@ function executeSingleAdminClause(
             : 'DOMINGO_LOJANO';
     const res = executeMcpTool(restaurantId, 'ADMIN', 'reemplazar_menu_completo', {
       preset,
+      includePhotos: true,
+      promoImageUrl: attachmentUrl,
       actor: 'Canal IA Dueño',
     });
     return { reply: res.message, mutated: res.mutated };
@@ -1666,9 +1778,9 @@ function executeSingleAdminClause(
     }
   }
 
-  // I. Promoción del día
+  // I. Promoción del día (con soporte completo para imagen adjunta o URL)
   if (
-    (hasFuzzyTerm(norm, ['desactiva', 'oculta', 'quita']) && hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta']))
+    (hasFuzzyTerm(norm, ['desactiva', 'oculta', 'quita']) && hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta']) && !norm.includes('foto') && !norm.includes('imagen'))
   ) {
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_promocion_dia', {
       title: tenant.promo.title,
@@ -1680,14 +1792,34 @@ function executeSingleAdminClause(
     return { reply: res.message, mutated: res.mutated };
   }
   if (hasFuzzyTerm(norm, ['promo', 'promocion', 'oferta'])) {
+    if (norm.includes('quita la foto') || norm.includes('sin imagen') || norm.includes('sin foto')) {
+      const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_promocion_dia', {
+        title: tenant.promo.title,
+        description: tenant.promo.description,
+        badge: tenant.promo.badge,
+        imageUrl: '',
+        active: true,
+        actor: 'Canal IA Dueño',
+      });
+      return { reply: res.message, mutated: res.mutated };
+    }
+    const inlineUrlMatch = clause.match(/https?:\/\/\S+|\/media\/\S+/i);
+    const resolvedPromoImage =
+      attachmentUrl ||
+      inlineUrlMatch?.[0] ||
+      (hasFuzzyTerm(norm, ['foto', 'imagen']) ? '/media/promo_combo_casona_1797034224390.jpg' : undefined);
+
     const clean = clause
-      .replace(/^(?:pon|crea|actualiza|cambia|nueva|mete)?\s*(?:la\s+|una\s+|un\s+)?(?:promo(?:cion|ción|sion)?(?:\s+del\s+d[ií]a)?|oferta)\s*[:\-]?\s*/i, '')
+      .replace(/https?:\/\/\S+|\/media\/\S+/gi, '')
+      .replace(/^(?:agrega|pon|crea|actualiza|cambia|publica|nueva|mete)?\s*(?:la\s+|una\s+|un\s+)?(?:promo(?:cion|ción|sion)?(?:\s+del\s+d[ií]a)?|oferta)\s*(?:con\s+(?:imagen|foto|banner)(?:\s+adjunta)?)?\s*[:\-]?\s*/i, '')
+      .replace(/^\s*(?:con\s+(?:imagen|foto)\s*[:\-]?\s*)/i, '')
       .trim();
     const [titlePart, descPart] = clean.split('|').map((s) => s.trim());
     const res = executeMcpTool(restaurantId, 'ADMIN', 'actualizar_promocion_dia', {
-      title: (titlePart || 'Promoción especial de hoy').slice(0, 85),
-      description: descPart || clean || 'Disponible hoy tanto en el local como a domicilio.',
+      title: (titlePart || tenant.promo.title || 'Promoción especial de hoy').slice(0, 85),
+      description: descPart || (titlePart ? 'Promoción especial disponible hoy en el local y a domicilio.' : tenant.promo.description),
       badge: 'Hoy en la Casona',
+      imageUrl: resolvedPromoImage,
       active: true,
       actor: 'Canal IA Dueño',
     });
@@ -1712,14 +1844,36 @@ function executeSingleAdminClause(
   }
 
   // K. Modify dish description / photo / video / move category / rename
+  const isNewDishAdd =
+    norm.includes('nuevo plato') ||
+    norm.includes('plato nuevo') ||
+    /\$\s*-?\d+/.test(clause) ||
+    (hasFuzzyTerm(norm, ['agrega', 'anade', 'mete']) && !hasFuzzyTerm(norm, ['foto', 'imagen', 'video']));
+
   if (
     norm.includes('descripcion de') ||
     norm.includes('renombra el plato') ||
     norm.includes('mueve el plato') ||
-    norm.includes('foto a') ||
-    norm.includes('video a') ||
+    (hasFuzzyTerm(norm, ['foto', 'imagen', 'video']) && !isNewDishAdd) ||
     (hasFuzzyTerm(norm, ['renombra', 'mueve', 'descripcion']) && findDishByFuzzyName(tenant.dishes, clause))
   ) {
+    if (hasFuzzyTerm(norm, ['foto', 'imagen', 'video']) && !isNewDishAdd) {
+      const urlMatch = clause.match(/https?:\/\/\S+|\/media\/\S+/i);
+      const dish = findDishByFuzzyName(
+        tenant.dishes,
+        clause.replace(/https?:\/\/\S+|\/media\/\S+/gi, '').replace(/(agrega|pon|ponle|cambia|actualiza|foto|imagen|video|a|al|del|de|el|la|plato)/gi, ' '),
+      );
+      if (dish) {
+        const media = attachmentUrl || urlMatch?.[0] || inferPhotoForDish(dish.name, dish.category_id, dish.tags);
+        const isVid = attachmentType === 'video' || norm.includes('video') || /\.(mp4|webm|mov)(\?|$)/i.test(media);
+        const res = executeMcpTool(restaurantId, 'ADMIN', 'modificar_plato', {
+          dishId: dish.id,
+          ...(isVid ? { video: media } : { photo: media }),
+          actor: 'Canal IA Dueño',
+        });
+        return { reply: res.message, mutated: res.mutated };
+      }
+    }
     if (hasFuzzyTerm(norm, ['descripcion'])) {
       const [left, right] = clause.split(/:\s*|\s+a\s+/i);
       const dish = findDishByFuzzyName(tenant.dishes, left.replace(/cambia|modifica|la|descripcion|de/gi, ' '));
@@ -2118,11 +2272,17 @@ const MCP_TOOL_CATALOG: {
   {
     name: 'actualizar_promocion_dia',
     role: 'ADMIN',
-    description: 'Publica, edita u oculta el banner de promoción del día.',
+    description: 'Publica, edita u oculta el banner de promoción del día con imagen opcional (imageUrl).',
     inputSchema: {
       type: 'object',
       required: ['title', 'description'],
-      properties: { title: { type: 'string' }, description: { type: 'string' }, badge: { type: 'string' }, active: { type: 'boolean' } },
+      properties: {
+        title: { type: 'string' },
+        description: { type: 'string' },
+        badge: { type: 'string' },
+        imageUrl: { type: 'string' },
+        active: { type: 'boolean' },
+      },
     },
   },
   {
@@ -2162,14 +2322,30 @@ const MCP_TOOL_CATALOG: {
     },
   },
   {
+    name: 'asignar_fotos_menu',
+    role: 'ADMIN',
+    description: 'Asigna fotografías reales a cada plato del menú activo (permite mapa dishPhotos por dishId o asignación automática por categoría).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        onlyMissing: { type: 'boolean' },
+        dishPhotos: { type: 'object', additionalProperties: { type: 'string' } },
+      },
+    },
+  },
+  {
     name: 'reemplazar_menu_completo',
     role: 'ADMIN',
-    description: 'Cambia toda la carta por un menú del día personalizado o preset (DOMINGO_LOJANO, EJECUTIVO, TARDE_CAFE, FERIADO).',
+    description: 'Cambia toda la carta por un menú del día personalizado (con fotos por plato e imagen de promo) o preset (DOMINGO_LOJANO, EJECUTIVO, TARDE_CAFE, FERIADO).',
     inputSchema: {
       type: 'object',
       properties: {
         preset: { type: 'string', enum: ['DOMINGO_LOJANO', 'EJECUTIVO', 'TARDE_CAFE', 'FERIADO'] },
         menuTitle: { type: 'string' },
+        promoTitle: { type: 'string' },
+        promoDescription: { type: 'string' },
+        promoImageUrl: { type: 'string' },
+        includePhotos: { type: 'boolean' },
         categories: { type: 'array' },
         dishes: { type: 'array' },
       },

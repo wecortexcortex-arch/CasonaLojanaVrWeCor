@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Plus, Minus, AlertTriangle } from 'lucide-react';
+import { mediaUrl } from '../lib/api';
 import type { BrandPalette, Dish } from '../types/restaurant';
 
 interface ModalDetallePlatoProps {
@@ -57,15 +58,16 @@ export const ModalDetallePlato: React.FC<ModalDetallePlatoProps> = ({
 
         {dish.video ? (
           <video
-            src={dish.video}
+            src={mediaUrl(dish.video)}
             controls
             playsInline
             className="mt-4 h-48 w-full rounded-2xl object-cover"
           />
         ) : dish.photo ? (
           <img
-            src={dish.photo}
+            src={mediaUrl(dish.photo)}
             alt={dish.name}
+            referrerPolicy="no-referrer"
             className="mt-4 h-48 w-full rounded-2xl object-cover"
           />
         ) : null}

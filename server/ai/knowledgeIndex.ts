@@ -209,13 +209,14 @@ export function buildFullTenantContextText(tenant: TenantState): string {
   const catMap = new Map<string, MenuCategory>();
   categories.forEach((c) => catMap.set(c.id, c));
 
+  const withPhotoCount = dishes.filter((d) => Boolean(d.photo)).length;
   const grouped = [...categories]
     .sort((a, b) => a.order - b.order)
     .map((c) => {
       const catDishes = dishes.filter((d) => d.category_id === c.id);
       const lines = catDishes.map(
         (d) =>
-          `  - [${d.id}] ${d.name} ($${d.price.toFixed(2)}) | ${d.available ? 'DISPONIBLE' : 'AGOTADO'} | tags: ${d.tags.join(', ') || 'ninguno'} | alérgenos: ${d.allergens.join(', ') || 'ninguno'} | ${d.description}`,
+          `  - [${d.id}] ${d.name} ($${d.price.toFixed(2)}) | ${d.available ? 'DISPONIBLE' : 'AGOTADO'} | foto: ${d.photo || 'sin foto'} | tags: ${d.tags.join(', ') || 'ninguno'} | alérgenos: ${d.allergens.join(', ') || 'ninguno'} | ${d.description}`,
       );
       return `Categoría [${c.id}] "${c.name}" (${c.subtitle || ''}):\n${lines.join('\n')}`;
     })
@@ -231,8 +232,9 @@ export function buildFullTenantContextText(tenant: TenantState): string {
     `VISIÓN: ${identity.businessProfile.vision}`,
     `VALORES: ${identity.businessProfile.values.join(' | ')}`,
     `HORARIOS: Desayunos ${identity.hours.breakfast} | Cafetería ${identity.hours.cafeteria} | Cocina ${identity.hours.kitchen}`,
-    `PROMO ACTUAL: ${promo.active ? `${promo.title} — ${promo.description}` : 'Sin promoción activa'}`,
+    `PROMO ACTUAL: ${promo.active ? `${promo.title} — ${promo.description}${promo.imageUrl ? ` [imagen: ${promo.imageUrl}]` : ''}` : 'Sin promoción activa'}`,
     `PAGO QR / CUENTA: ${identity.paymentQrConfig.enabled ? `${identity.paymentQrConfig.bankName} (${identity.paymentQrConfig.accountType} ${identity.paymentQrConfig.accountNumber} · ${identity.paymentQrConfig.accountHolder})` : 'Deshabilitado'}`,
+    `FOTOS DE PLATOS: ${withPhotoCount}/${dishes.length} platos con foto`,
     `CALIFICACIÓN CLIENTES: ${avgRating}/5 (${feedbacks.length} opiniones) · Pedidos totales hoy: ${orders.length}`,
     `PALETA DE COLORES: espresso=${identity.palette.espresso}, colonialGreen=${identity.palette.colonialGreen}, terracotta=${identity.palette.terracotta}, cream=${identity.palette.cream}, toastedGold=${identity.palette.toastedGold}`,
     `FONDO PORTADA: (${identity.siteConfig.heroBackground.type}) ${identity.siteConfig.heroBackground.url}`,

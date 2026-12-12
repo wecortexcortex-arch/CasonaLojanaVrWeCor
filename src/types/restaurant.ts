@@ -95,6 +95,7 @@ export interface DailyPromo {
   title: string;
   description: string;
   badge: string;
+  imageUrl?: string;
   active: boolean;
   updatedAt: string;
 }

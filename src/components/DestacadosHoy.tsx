@@ -1,5 +1,6 @@
 import React from 'react';
 import { Award, Flame, Plus } from 'lucide-react';
+import { mediaUrl } from '../lib/api';
 import type { BrandPalette, DailyPromo, Dish } from '../types/restaurant';
 
 interface DestacadosHoyProps {
@@ -27,13 +28,14 @@ export const DestacadosHoy: React.FC<DestacadosHoyProps> = ({
     <section className="space-y-4">
       {promo.active && (
         <div
-          className="flex flex-col justify-between gap-3 rounded-2xl p-4 shadow-sm sm:flex-row sm:items-center"
+          data-testid="daily-promo-banner"
+          className="flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 shadow-sm sm:flex-row sm:items-center"
           style={{
             backgroundColor: palette.terracotta,
             color: palette.cream,
           }}
         >
-          <div className="space-y-1">
+          <div className="flex-1 space-y-1">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-white/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider">
               <Flame className="h-3 w-3" style={{ color: palette.toastedGold }} />
               {promo.badge}
@@ -43,6 +45,17 @@ export const DestacadosHoy: React.FC<DestacadosHoyProps> = ({
             </h2>
             <p className="text-xs opacity-95 sm:text-sm">{promo.description}</p>
           </div>
+          {promo.imageUrl && (
+            <div className="shrink-0 overflow-hidden rounded-xl shadow-md ring-2 ring-white/25 sm:w-56 md:w-64">
+              <img
+                data-testid="daily-promo-image"
+                src={mediaUrl(promo.imageUrl)}
+                alt={promo.title}
+                referrerPolicy="no-referrer"
+                className="h-36 w-full object-cover sm:h-32"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -68,8 +81,9 @@ export const DestacadosHoy: React.FC<DestacadosHoyProps> = ({
                 <div>
                   {dish.photo && (
                     <img
-                      src={dish.photo}
+                      src={mediaUrl(dish.photo)}
                       alt={dish.name}
+                      referrerPolicy="no-referrer"
                       className="mb-3 h-32 w-full rounded-xl object-cover"
                     />
                   )}

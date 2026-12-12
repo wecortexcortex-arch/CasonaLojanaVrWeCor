@@ -26,7 +26,56 @@ export const ALLOWED_MEDIA_FILES = new Set([
   'cARTAfISICA2.png',
   'image_a642c90.jpeg',
   'image_cb9003a1.jpg',
+  'dish_desayuno_lojano_1797034223664.jpg',
+  'dish_tamal_humita_1797034223461.jpg',
+  'dish_cecina_lojana_1797034224070.jpg',
+  'dish_repe_sopa_1797034224076.jpg',
+  'dish_cafe_especialidad_1797034225309.jpg',
+  'promo_combo_casona_1797034224390.jpg',
 ]);
+
+export const GENERATED_FOOD_MEDIA = [
+  { file: '/media/promo_combo_casona_1797034224390.jpg', label: 'Promo Combo Café + Humitas + Croissants' },
+  { file: '/media/dish_desayuno_lojano_1797034223664.jpg', label: 'Foto Plato — Desayunos & Bolón Lojano' },
+  { file: '/media/dish_tamal_humita_1797034223461.jpg', label: 'Foto Plato — Tamal & Humita Lojana' },
+  { file: '/media/dish_cecina_lojana_1797034224070.jpg', label: 'Foto Plato — Cecina Lojana & Fuertes' },
+  { file: '/media/dish_repe_sopa_1797034224076.jpg', label: 'Foto Plato — Repe Lojano & Sopas' },
+  { file: '/media/dish_cafe_especialidad_1797034225309.jpg', label: 'Foto Plato — Café de Especialidad & Postres' },
+];
+
+export function inferPhotoForDish(
+  dishName: string,
+  categoryId: string,
+  tags: string[] = [],
+): string {
+  const haystack = `${dishName} ${categoryId} ${tags.join(' ')}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (/(repe|sopa|caldo|locro|crema|arveja|ensalada)/.test(haystack)) {
+    return '/media/dish_repe_sopa_1797034224076.jpg';
+  }
+  if (/(tamal|humita|empanada|empapizza|mote|yuca)/.test(haystack)) {
+    return '/media/dish_tamal_humita_1797034223461.jpg';
+  }
+  if (/(cecina|chivo|seco|fritada|lomo|cerdo|pollo|costilla|alitas|sanduche|sandwich|almuerzo|ejecutivo)/.test(haystack)) {
+    return '/media/dish_cecina_lojana_1797034224070.jpg';
+  }
+  if (/(desayuno|bolon|tigrillo|huevo|cata|emporio|majado|verde)/.test(haystack)) {
+    return '/media/dish_desayuno_lojano_1797034223664.jpg';
+  }
+  if (/(cafe|cappuccino|espresso|latte|v60|chemex|horchata|jugo|limonada|croissant|brownie|tiramisu|cheesecake|higo|postre|canelazo|cerveza|trino|bebida)/.test(haystack)) {
+    return '/media/dish_cafe_especialidad_1797034225309.jpg';
+  }
+  if (categoryId.includes('desayuno')) return '/media/dish_desayuno_lojano_1797034223664.jpg';
+  if (categoryId.includes('tradicion') || categoryId.includes('fuerte')) return '/media/dish_cecina_lojana_1797034224070.jpg';
+  if (categoryId.includes('entrada') || categoryId.includes('sopa')) return '/media/dish_repe_sopa_1797034224076.jpg';
+  if (categoryId.includes('bebida') || categoryId.includes('postre') || categoryId.includes('momento') || categoryId.includes('metodo') || categoryId.includes('dulce')) {
+    return '/media/dish_cafe_especialidad_1797034225309.jpg';
+  }
+  return '/media/promo_combo_casona_1797034224390.jpg';
+}
 
 export const PHYSICAL_MENU_SOURCES = [
   { file: '/media/cARTA1.png', label: 'Carta Física 1 — Croissants, Sánduches y Alitas' },

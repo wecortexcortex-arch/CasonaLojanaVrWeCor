@@ -1,3 +1,4 @@
+import { getPersistenceDiagnostics } from '../db/postgresStore.ts';
 import type {
   MonitoredServiceId,
   ServiceHealthItem,
@@ -178,8 +179,9 @@ export function evaluateSystemHealth(
     autoResolveIncidentsForService(store, 'PAYMENT_QR_SERVICE');
   }
 
-  // Deterministic Rule Check 3: PERSISTENCE_STORE (Menu integrity)
+  // Deterministic Rule Check 3: PERSISTENCE_STORE (Menu integrity & DB durability)
   const storeHealthy = tenant.categories.length > 0 && tenant.dishes.length > 0;
+  const persistDiag = getPersistenceDiagnostics();
   if (!storeHealthy && !store.overrides.PERSISTENCE_STORE) {
     upsertIncident(
       store,
@@ -188,6 +190,15 @@ export function evaluateSystemHealth(
       'EMPTY_CATALOG_INTEGRITY',
       'Catálogo vacío o corrupto: no hay categorías ni platos activos.',
       'Ejecuta "Restaurar carta inicial" o extrae platos desde fotos.',
+    );
+  } else if (persistDiag.mode === 'RENDER_EPHEMERAL_DISK' && !store.overrides.PERSISTENCE_STORE) {
+    upsertIncident(
+      store,
+      'PERSISTENCE_STORE',
+      'ADVERTENCIA',
+      'EPHEMERAL_STORAGE_NO_DB',
+      'Render Free borra el archivo local cuando el servidor duerme o redespliega. Sin DATABASE_URL se pierden el historial de pedidos y Total Vendido.',
+      'Crea una base PostgreSQL gratuita (Neon / Supabase / Render Postgres) y agrega DATABASE_URL en Render.',
     );
   } else if (storeHealthy && !store.overrides.PERSISTENCE_STORE) {
     autoResolveIncidentsForService(store, 'PERSISTENCE_STORE');
@@ -247,7 +258,18 @@ export function evaluateSystemHealth(
         code: 'EMPTY_CATALOG_INTEGRITY',
         msg: 'Sin categorías ni platos cargados en memoria.',
       }
-    : undefined;
+    : persistDiag.mode === 'RENDER_EPHEMERAL_DISK'
+      ? {
+          status: 'DEGRADED' as const,
+          code: 'EPHEMERAL_STORAGE_NO_DB',
+          msg: 'Disco temporal en Render Free (sin DATABASE_URL): pedidos y ganancias pueden reiniciarse al dormir.',
+        }
+      : undefined;
+
+  const storeOkReason =
+    persistDiag.mode === 'POSTGRESQL_DURABLE'
+      ? `PostgreSQL durable activo (${tenant.categories.length} categorías, ${tenant.dishes.length} platos, ${tenant.orders.length} pedidos).`
+      : `Disco local activo (${tenant.categories.length} categorías, ${tenant.dishes.length} platos, ${tenant.orders.length} pedidos).`;
 
   const services: ServiceHealthItem[] = [
     buildServiceItem(
@@ -273,7 +295,7 @@ export function evaluateSystemHealth(
     ),
     buildServiceItem(
       'PERSISTENCE_STORE',
-      `Catálogo íntegro (${tenant.categories.length} categorías, ${tenant.dishes.length} platos).`,
+      storeOkReason,
       store.overrides.PERSISTENCE_STORE,
       storeDown,
     ),
